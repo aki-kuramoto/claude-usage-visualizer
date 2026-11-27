@@ -4,6 +4,9 @@
 // On macOS and Windows it opens a window. Elsewhere, until the GUI exists
 // there, run it with -headless: it reads and records usage without a window,
 // printing the operation log to standard error.
+//
+// "claude-usage-visualizer mcp" instead serves the recorded usage to agents
+// as an MCP server over standard input and output (see mcp.go).
 package main
 
 import (
@@ -19,6 +22,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		// Standard output is the protocol's; errors go to standard error,
+		// which MCP clients keep as the server's log.
+		if err := runMCP(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "claude-usage-visualizer mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	headless := flag.Bool("headless", false, "read and record usage without a window")
 	base := flag.String("base", "", "directory for settings and records (default <home>/.app-data/claude-usage-visualizer)")
 	flag.Parse()

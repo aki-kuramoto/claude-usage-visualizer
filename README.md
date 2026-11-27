@@ -158,6 +158,38 @@ That question is Claude Code's safety check, and your answer is written to Claud
 - The limit labels are kept as Claude Code prints them (`Current session`, `Current week (all models)`, ...).
 - To find the latest values, use the last line whose `ok` is `true`.
 
+## For agents (MCP)
+
+The same program also serves the recorded usage to agents as an MCP server, over standard input and output:
+
+```bash
+claude-usage-visualizer mcp
+```
+
+It only reads the records the running app keeps (and `days.setay`), so it answers whether or not the window is open, and says how old the values are. `-base <dir>` reads another data directory.
+
+To use it from Claude Code, for example:
+
+```bash
+# macOS
+claude mcp add -s user claude-usage -- ~/Applications/ClaudeUsageVisualizer.app/Contents/MacOS/claude-usage-visualizer mcp
+```
+
+```powershell
+# Windows
+claude mcp add -s user claude-usage -- "$env:USERPROFILE\programs\claude-usage-visualizer\claude-usage-visualizer.exe" mcp
+```
+
+It has one tool, `get_usage`, which returns for each limit:
+
+- the percentage used and left, the reset time and the hours left;
+- the share of the period passed: by the clock, by the days you use Claude, and judged by the days ahead (the line and the two triangles in the window);
+- how the use compares with each of those, as a ratio (used ÷ elapsed) and a difference in points (used − elapsed);
+- the rate that uses up exactly what is left by the reset, also per hour of the busiest kind of day;
+- the actual rate over the last hour and the last three hours, and where that rate ends up by the reset: whether it runs out first, and when.
+
+It also says whether the values may be out of date, which limit is the tightest, and the same in a few sentences. The point of these figures is that a high percentage is not by itself a reason to hold back: 90% of a weekly limit two hours before its reset can leave plenty, while 40% with three days left can be too much.
+
 ## Development
 
 ```bash
@@ -333,6 +365,38 @@ Claude Code のログインには期限があります。期限が近づくと�
 - `norm` を作れたときは `ok` が `true` です。そうでないときは、`error` に `stage`、`reason`、`detail` が入ります。
 - 枠の名前は、Claude Code が出したとおり (`Current session`、`Current week (all models)` など) で持ちます。
 - 最新の値は、`ok` が `true` の最後の行から取ってください。
+
+## エージェントから使う (MCP)
+
+同じプログラムは、記録した使用量をエージェントに渡す MCP サーバーとしても動きます (標準入出力で話します)。
+
+```bash
+claude-usage-visualizer mcp
+```
+
+動いているアプリが残す記録 (と `days.setay`) を読むだけなので、ウィンドウを開いているかどうかに関わらず答え、値がいつのものかも返します。`-base <ディレクトリ>` で、ほかのデータの置き場所を読みます。
+
+Claude Code から使うには、例えば次のようにします。
+
+```bash
+# macOS
+claude mcp add -s user claude-usage -- ~/Applications/ClaudeUsageVisualizer.app/Contents/MacOS/claude-usage-visualizer mcp
+```
+
+```powershell
+# Windows
+claude mcp add -s user claude-usage -- "$env:USERPROFILE\programs\claude-usage-visualizer\claude-usage-visualizer.exe" mcp
+```
+
+道具は `get_usage` の 1 つで、枠ごとに次のものを返します。
+
+- 使用率と残り、リセット時刻とリセットまでの時間
+- 期間のうち過ぎた割合: 時計で、Claude を使う日で、これから先の日の重みで (ウィンドウの縦線と 2 つの三角)
+- 使用率とそれぞれの経過の比べ: 割り算 (使用率 ÷ 経過) と、引き算 (使用率 − 経過、ポイント)
+- リセットまでにちょうど使い切る 1 時間あたりの量と、いちばん使う種類の日の 1 時間あたりの量
+- 最近 1 時間と 3 時間の実際の使い方の速さと、その速さのままならリセットまでにどこまで行くか (先に使い切るか、使い切るならいつか)
+
+ほかに、値が古い可能性があるか、いちばん余裕のない枠、同じ内容を短い文にしたものも返します。これらの数字のねらいは、使用率が高いことだけを理由に作業を控えないようにすることです。週の枠の 90% でも、リセットの 2 時間前なら十分に残っていることがあり、40% でも、あと 3 日あれば使いすぎのことがあります。
 
 ## 開発
 
