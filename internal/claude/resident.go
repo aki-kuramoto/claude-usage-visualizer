@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +45,11 @@ var Args = []string{
 // DefaultTimeout is how long to wait for the answer to one request.
 const DefaultTimeout = 60 * time.Second
 
+// MaxDebugLog is the size past which claude's debug log is started afresh,
+// by starting a new claude before the next request. Each request adds about
+// a kilobyte.
+var MaxDebugLog int64 = 8 << 20
+
 // Config says how to run claude.
 type Config struct {
 	Path    string
@@ -50,6 +57,48 @@ type Config struct {
 	Env     []string
 	Timeout time.Duration // DefaultTimeout when zero
 	Log     *oplog.Log
+	// DebugFile, when set, is where claude writes its debug log
+	// (--debug-file). The lines each request adds tell where the answer
+	// came from (see Source). The file is removed whenever a new claude
+	// starts.
+	DebugFile string
+}
+
+// Source is where claude's answer to /usage came from, as its debug log
+// tells. claude remembers the usage it reads: in ~/.claude.json, shared by
+// every claude, for a minute; and, when the usage endpoint turns it down
+// (429 or 403), in the process itself, for five minutes to an hour, during
+// which it answers with the last value it has, however old. A long-running
+// claude can then keep answering with values from before a reset that a new
+// claude would see at once.
+type Source string
+
+const (
+	SourceEndpoint Source = "endpoint" // read from the usage endpoint
+	SourceSnapshot Source = "snapshot" // read by some claude less than a minute ago
+	SourceReplayed Source = "replayed" // the endpoint turned claude down earlier; not asked again
+	SourceFailed   Source = "failed"   // the endpoint was asked without success
+	SourceUnknown  Source = ""         // the debug log said nothing (none kept, or its wording changed)
+)
+
+// Stale tells whether the answer may be old: claude did not get the usage
+// from the endpoint, and answered with what it had.
+func (s Source) Stale() bool { return s == SourceReplayed || s == SourceFailed }
+
+// sourceOf reads the source from the debug log lines one request added.
+func sourceOf(lines string) Source {
+	switch {
+	case strings.Contains(lines, "fetchUtilization: 200 after"):
+		return SourceEndpoint
+	case strings.Contains(lines, "Usage read answered from a snapshot"):
+		return SourceSnapshot
+	case strings.Contains(lines, "remembered for this bearer"),
+		strings.Contains(lines, "fetchUtilization: ") && strings.Contains(lines, " replayed"):
+		return SourceReplayed
+	case strings.Contains(lines, "fetchUtilization: GET"):
+		return SourceFailed
+	}
+	return SourceUnknown
 }
 
 // Answer is what claude returned for one /usage request.
@@ -65,6 +114,8 @@ type Answer struct {
 	// CPU is the processor time claude spent on the request, or -1 when it
 	// could not be measured.
 	CPU time.Duration
+	// Source is where the answer came from, when Config.DebugFile is set.
+	Source Source
 }
 
 // Resident runs claude and sends it requests one at a time.
@@ -89,6 +140,9 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.proc != nil && !r.proc.hasExited() && r.debugSize() > MaxDebugLog {
+		r.stopLocked(id, "its debug log grew too large")
+	}
 	if r.proc == nil || r.proc.hasExited() {
 		p, err := r.start(id)
 		if err != nil {
@@ -99,6 +153,7 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 	p := r.proc
 	p.drain()
 
+	debugBefore := r.debugSize()
 	cpuBefore := cpuTime(p)
 	line, _ := json.Marshal(map[string]any{
 		"type":    "user",
@@ -126,6 +181,7 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 				if after := cpuTime(p); cpuBefore >= 0 && after >= 0 {
 					ans.CPU = after - cpuBefore
 				}
+				ans.Source = r.source(debugBefore)
 				if ev.IsError {
 					return ans, &usage.Error{Stage: usage.StageWait, Reason: usage.ReasonResultError,
 						Detail: fmt.Sprintf("claude reported an error (subtype %q)", ev.Subtype)}
@@ -148,8 +204,16 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 func (r *Resident) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.stopLocked("", "")
+}
+
+// stopLocked is Stop with r.mu held. A reason, when given, is logged.
+func (r *Resident) stopLocked(id, reason string) {
 	if r.proc == nil || r.proc.hasExited() {
 		return
+	}
+	if reason != "" {
+		r.cfg.Log.Add(oplog.KindClaudeKill, id, map[string]any{"pid": r.proc.pid(), "reason": reason})
 	}
 	r.proc.stdin.Close()
 	select {
@@ -159,8 +223,54 @@ func (r *Resident) Stop() {
 	}
 }
 
+// debugSize is the size of claude's debug log, or 0.
+func (r *Resident) debugSize() int64 {
+	if r.cfg.DebugFile == "" {
+		return 0
+	}
+	info, err := os.Stat(r.cfg.DebugFile)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+// source reads where the latest answer came from in what the debug log
+// gained past offset. claude may write its log a moment after it answers,
+// so a log that says nothing yet is read once more.
+func (r *Resident) source(offset int64) Source {
+	if r.cfg.DebugFile == "" {
+		return SourceUnknown
+	}
+	for try := 0; ; try++ {
+		if s := sourceOf(r.readDebug(offset)); s != SourceUnknown || try == 1 {
+			return s
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// readDebug returns the debug log past offset, up to a megabyte.
+func (r *Resident) readDebug(offset int64) string {
+	f, err := os.Open(r.cfg.DebugFile)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return ""
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, 1<<20))
+	return string(data)
+}
+
 func (r *Resident) start(id string) (*process, *usage.Error) {
-	cmd := exec.Command(r.cfg.Path, Args...)
+	args := Args
+	if r.cfg.DebugFile != "" {
+		os.Remove(r.cfg.DebugFile) // a new log for each claude
+		args = append(append([]string(nil), Args...), "--debug-file", r.cfg.DebugFile)
+	}
+	cmd := exec.Command(r.cfg.Path, args...)
 	cmd.Dir = r.cfg.Dir
 	cmd.Env = r.cfg.Env
 	prepare(cmd)
@@ -185,7 +295,7 @@ func (r *Resident) start(id string) (*process, *usage.Error) {
 	}
 	started(p)
 	r.cfg.Log.Add(oplog.KindClaudeStart, id, map[string]any{
-		"path": r.cfg.Path, "args": Args, "dir": r.cfg.Dir, "pid": cmd.Process.Pid,
+		"path": r.cfg.Path, "args": args, "dir": r.cfg.Dir, "pid": cmd.Process.Pid,
 	})
 	go p.read(stdout, r.cfg.Log)
 	go func() {

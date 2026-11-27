@@ -25,7 +25,25 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// fakeDebugLines are what claude's debug log says about where an answer
+// came from, by the names FAKE_SOURCES lists.
+var fakeDebugLines = map[string]string{
+	"endpoint": "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: GET /api/oauth/usage (attempt 1)\n" +
+		"2026-11-27T02:22:10.476Z [DEBUG] fetchUtilization: 200 after 1 attempt(s)\n",
+	"snapshot": "2026-11-27T02:22:10.276Z [DEBUG] Usage read answered from a snapshot 5s old; endpoint not asked\n",
+	"replayed": "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: /api/oauth/usage replayed \u2014 rate limited\n",
+	"failed":   "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: GET /api/oauth/usage (attempt 1)\n",
+	"none":     "2026-11-27T02:22:10.276Z [DEBUG] something else\n",
+}
+
 func fakeClaude(mode string) {
+	debug := ""
+	for i, a := range os.Args {
+		if a == "--debug-file" && i+1 < len(os.Args) {
+			debug = os.Args[i+1]
+		}
+	}
+	sources := strings.Split(os.Getenv("FAKE_SOURCES"), ",")
 	fmt.Println(`{"type":"system","subtype":"init","claude_code_version":"9.9.9","model":"haiku","cwd":"/x"}`)
 	in := bufio.NewScanner(os.Stdin)
 	for n := 1; in.Scan(); n++ {
@@ -39,6 +57,11 @@ func fakeClaude(mode string) {
 			// Use some processor time, as /usage does, so that it can be
 			// measured.
 			for end := time.Now().Add(50 * time.Millisecond); time.Now().Before(end); {
+			}
+			if debug != "" {
+				f, _ := os.OpenFile(debug, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+				f.WriteString(fakeDebugLines[sources[min(n, len(sources))-1]])
+				f.Close()
 			}
 			fmt.Println(`{"type":"system","subtype":"hook_started"}`)
 			fmt.Printf(`{"type":"assistant","usage_report":{"rate_limits":{"n":%d}}}`+"\n", n)
@@ -171,5 +194,64 @@ func TestStartFailure(t *testing.T) {
 	r := New(Config{Path: filepath.Join(t.TempDir(), "missing"), Log: oplog.New(t.TempDir(), nil, nil)})
 	if _, err := r.Ask("id"); err == nil || err.Stage != usage.StageSpawn || err.Reason != usage.ReasonStartFailed {
 		t.Errorf("got %+v", err)
+	}
+}
+
+// With a debug log, each answer says where it came from, read from the lines
+// that request added to the log.
+func TestSourceFromDebugLog(t *testing.T) {
+	dir := t.TempDir()
+	path := fakePath(t, dir, false)
+	logs := filepath.Join(dir, "logs")
+	want := []Source{SourceEndpoint, SourceSnapshot, SourceReplayed, SourceFailed, SourceUnknown}
+	r := New(Config{
+		Path:      path,
+		Dir:       dir,
+		Env:       append(Env(os.Environ(), path), "FAKE_CLAUDE=1", "FAKE_MODE=ok", "FAKE_SOURCES=endpoint,snapshot,replayed,failed,none"),
+		Timeout:   10 * time.Second,
+		Log:       oplog.New(logs, nil, nil),
+		DebugFile: filepath.Join(dir, "debug.log"),
+	})
+	t.Cleanup(r.Stop)
+	for i, w := range want {
+		ans, err := r.Ask("id")
+		if err != nil {
+			t.Fatalf("request %d: %+v", i, err)
+		}
+		if ans.Source != w || ans.Source.Stale() != (w == SourceReplayed || w == SourceFailed) {
+			t.Errorf("request %d: source %q, want %q", i, ans.Source, w)
+		}
+	}
+	if ops := opsText(t, logs); !strings.Contains(ops, `"--debug-file"`) {
+		t.Errorf("claude was not started with --debug-file:\n%s", ops)
+	}
+}
+
+// A debug log past MaxDebugLog is started afresh with a new claude.
+func TestLargeDebugLogRestartsClaude(t *testing.T) {
+	saved := MaxDebugLog
+	MaxDebugLog = 10
+	defer func() { MaxDebugLog = saved }()
+	dir := t.TempDir()
+	path := fakePath(t, dir, false)
+	logs := filepath.Join(dir, "logs")
+	debug := filepath.Join(dir, "debug.log")
+	r := New(Config{
+		Path:      path,
+		Dir:       dir,
+		Env:       append(Env(os.Environ(), path), "FAKE_CLAUDE=1", "FAKE_MODE=ok", "FAKE_SOURCES=endpoint"),
+		Timeout:   10 * time.Second,
+		Log:       oplog.New(logs, nil, nil),
+		DebugFile: debug,
+	})
+	t.Cleanup(r.Stop)
+	for i := 0; i < 2; i++ {
+		if ans, err := r.Ask("id"); err != nil || ans.Source != SourceEndpoint {
+			t.Fatalf("request %d: %+v %+v", i, ans, err)
+		}
+	}
+	ops := opsText(t, logs)
+	if strings.Count(ops, `"kind":"claude_start"`) != 2 || !strings.Contains(ops, "debug log grew too large") {
+		t.Errorf("ops:\n%s", ops)
 	}
 }

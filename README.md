@@ -71,6 +71,7 @@ The app keeps one `claude` process running (`claude -p --input-format stream-jso
 - Each reading still takes about three seconds of CPU in `claude`, because `/usage` also analyses your local session history. A shorter interval uses more CPU.
 - Your MCP servers are not started (`--strict-mcp-config`). Your SessionStart hooks run whenever `claude` starts.
 - The answer of `/usage` is not a published interface. A Claude Code update may change it, and the app may then fail to read it until it is updated.
+- `claude` remembers the usage it reads, and a long-running one can keep answering with old values: when the usage endpoint turns a reading down for coming too often (HTTP 429), `claude` does not ask it again for five minutes or more, and answers with the last values it has. After a reset of the limits, those can be values from before the reset. So the app keeps `claude`'s debug log (`--debug-file`, in `work/`) and reads in it where each answer came from. When the answer was such a remembered value, the app starts a new `claude` and asks once more (at most once every five minutes, so as not to add to the load when the endpoint really is busy). Usage > Read Now always starts a new `claude` first. The operation log records where each answer came from (`usage_source`).
 
 ## Files
 
@@ -83,7 +84,7 @@ Under your home directory (`$HOME` on macOS and Linux, `%USERPROFILE%` on Window
 | `logs/usage-YYYY-MM-DD.jsonl` | The usage record, one line per reading. |
 | `logs/ops-YYYY-MM-DD.jsonl` | The operation log: what the app did and what happened. |
 | `logs/stderr.log` | The window app's standard error, with one line per start. If the app ever quits on its own, the reason is written here. Started afresh once it passes 1 MB. |
-| `work/` | The working directory where the app runs `claude`. It stays empty. |
+| `work/` | The working directory where the app runs `claude`. It holds only what the app puts there: `claude`'s debug log (`claude-debug.log`, started afresh with each `claude`) and the small scripts for logging in and trusting the folder. |
 | `window.json` | Windows only: where the window was, to open it there again. |
 
 The log files are split by UTC date. The app never deletes them.
@@ -134,7 +135,7 @@ To turn it off, clear "Check when the login expires" in the settings, or write `
 
 When the interactive `claude` starts in a directory you have not trusted yet, it first asks whether you trust it. The app's working directory (`~/.app-data/claude-usage-visualizer/work/`) starts out untrusted, so the question comes before the warning the app is looking for.
 
-That question is Claude Code's safety check, and your answer is written to Claude Code's settings, so the app never answers it for you. Instead, the window says the directory needs to be trusted once, with a "Trust the Folder…" button. The button opens a terminal (on Windows, a console window) that starts `claude` in the working directory: answer "Yes, I trust this folder" (the question starts on "No, exit", so press the down arrow before Enter), and leave with `/exit` once `claude` has started. The app looks again a few times over the next minutes (on Windows also as soon as the console closes), and the button goes away once the folder is trusted. The directory belongs to this app and stays empty. If you would rather not trust it, turn the check off instead.
+That question is Claude Code's safety check, and your answer is written to Claude Code's settings, so the app never answers it for you. Instead, the window says the directory needs to be trusted once, with a "Trust the Folder…" button. The button opens a terminal (on Windows, a console window) that starts `claude` in the working directory: answer "Yes, I trust this folder" (the question starts on "No, exit", so press the down arrow before Enter), and leave with `/exit` once `claude` has started. The app looks again a few times over the next minutes (on Windows also as soon as the console closes), and the button goes away once the folder is trusted. The directory belongs to this app, and holds nothing but what the app puts there. If you would rather not trust it, turn the check off instead.
 
 ## The usage record
 
@@ -246,6 +247,7 @@ go run ./cmd/claude-usage-visualizer -headless
 - ただし 1 回ごとに `claude` が CPU を約 3 秒使います。`/usage` が手元の会話の記録の分析も行うためです。取得間隔を短くすると、そのぶん CPU を使います。
 - ユーザーの MCP サーバーは起動しません (`--strict-mcp-config`)。SessionStart のフックは `claude` を起動するたびに実行されます。
 - `/usage` の答えは公開された形式ではありません。Claude Code の更新で変わると、アプリが対応するまで読めなくなることがあります。
+- `claude` は読んだ使用量を覚えておくので、起こしっぱなしの `claude` が古い値を答え続けることがあります。使用量の取得先が「頻度が多すぎる」と断る (HTTP 429) と、`claude` は 5 分以上取得先に聞き直さず、手元にある最後の値で答えます。枠がリセットされた直後なら、リセット前の値になります。そこでアプリは、`claude` のデバッグの記録 (`--debug-file`、`work/` に置きます) を残し、答えごとにその出どころを読み取ります。覚えた値で答えていたら、新しい `claude` を起動してもう一度聞きます (取得先が本当に混んでいるときに負荷を増やさないよう、5 分に 1 回まで)。「使用量」→「今すぐ取得」では、必ず新しい `claude` を起動してから聞きます。答えの出どころは、動作の記録 (`usage_source`) に残ります。
 
 ## ファイルの置き場所
 
@@ -258,7 +260,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `logs/usage-YYYY-MM-DD.jsonl` | 使用量の記録。1 回の取得が 1 行です。 |
 | `logs/ops-YYYY-MM-DD.jsonl` | 動作の記録。アプリが何をし、何が起きたか。 |
 | `logs/stderr.log` | ウィンドウ版アプリの標準エラー出力。起動ごとに 1 行入ります。アプリがひとりでに終了したときは、その原因がここに書かれます。1 MB を超えたら、次の起動で空にしてから書きます。 |
-| `work/` | アプリが `claude` を動かす作業フォルダー。中身は空のままです。 |
+| `work/` | アプリが `claude` を動かす作業フォルダー。中にあるのは、アプリが置くものだけです: `claude` のデバッグの記録 (`claude-debug.log`、`claude` を起動するたびに作り直します) と、ログインやフォルダーの信頼のための小さなスクリプト。 |
 | `window.json` | Windows のみ。ウィンドウの位置。次に開くときにその位置に出します。 |
 
 記録のファイルは UTC の日付で分かれます。アプリが消すことはありません。
@@ -309,7 +311,7 @@ Claude Code のログインには期限があります。期限が近づくと�
 
 まだ信頼していないフォルダーで対話モードの `claude` を起動すると、Claude Code はまずそのフォルダーを信頼するかを確認します。アプリの作業フォルダー (`~/.app-data/claude-usage-visualizer/work/`) も最初は信頼されていないので、この確認が先に出て、アプリが探している知らせにたどり着けません。
 
-この確認は Claude Code の安全の仕組みで、答えは Claude Code の設定に書き込まれるので、アプリが代わりに答えることはしません。代わりにウィンドウに、作業フォルダーを一度だけ信頼する必要があることと「フォルダーを信頼する…」ボタンを出します。ボタンを押すとターミナル (Windows ではコンソールのウィンドウ) が開き、作業フォルダーで `claude` が起動します。「Yes, I trust this folder」と答え (最初は「No, exit」が選ばれているので、↓ キーで移ってから Enter を押します)、`claude` が起動したら `/exit` で終了してください。アプリはそのあと数分の間に何度か確かめ直し (Windows ではコンソールを閉じた時点でも確かめます)、信頼されていればボタンは消えます。このフォルダーはこのアプリ専用で、中身は空のままです。信頼したくない場合は、代わりに期限の確認を外してください。
+この確認は Claude Code の安全の仕組みで、答えは Claude Code の設定に書き込まれるので、アプリが代わりに答えることはしません。代わりにウィンドウに、作業フォルダーを一度だけ信頼する必要があることと「フォルダーを信頼する…」ボタンを出します。ボタンを押すとターミナル (Windows ではコンソールのウィンドウ) が開き、作業フォルダーで `claude` が起動します。「Yes, I trust this folder」と答え (最初は「No, exit」が選ばれているので、↓ キーで移ってから Enter を押します)、`claude` が起動したら `/exit` で終了してください。アプリはそのあと数分の間に何度か確かめ直し (Windows ではコンソールを閉じた時点でも確かめます)、信頼されていればボタンは消えます。このフォルダーはこのアプリ専用で、アプリが置くもののほかには何も入りません。信頼したくない場合は、代わりに期限の確認を外してください。
 
 ## 使用量の記録
 

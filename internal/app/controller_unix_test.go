@@ -19,11 +19,25 @@ import (
 )
 
 // fakeClaude answers /usage with fixed text, or exits when the file "fail"
-// exists in its working directory.
+// exists in its working directory. Given --debug-file, it says in that log
+// that it read the usage from the endpoint, or, while the file "stale"
+// exists, that it replayed an earlier answer.
 const fakeClaude = `#!/bin/sh
+debug=
+while [ $# -gt 0 ]; do
+  if [ "$1" = --debug-file ]; then debug=$2; fi
+  shift
+done
 echo '{"type":"system","subtype":"init","claude_code_version":"9.9.9"}'
 while IFS= read -r line; do
   if [ -e fail ]; then echo "broken on purpose" >&2; exit 3; fi
+  if [ -n "$debug" ]; then
+    if [ -e stale ]; then
+      echo 'x [DEBUG] fetchUtilization: /api/oauth/usage replayed - rate limited' >> "$debug"
+    else
+      echo 'x [DEBUG] fetchUtilization: 200 after 1 attempt(s)' >> "$debug"
+    fi
+  fi
   echo '{"type":"assistant","usage_report":{"rate_limits":{}}}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"local_command":"usage","result":"You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 35% used · resets Oct 15 at 2:20pm (Asia/Tokyo)\n"}'
 done
@@ -391,5 +405,65 @@ func TestLoginDoneLooksAtExpiry(t *testing.T) {
 	waitLooks(2)
 	if st := c.State(); st.LoginExpiry == nil || st.LoginExpiry.Status != expiry.StatusDays {
 		t.Errorf("state: %+v", st.LoginExpiry)
+	}
+}
+
+// A reading answered with a remembered value is asked again of a new claude,
+// at most once every staleRestartEvery; a reading asked for by hand always
+// starts a new claude first.
+func TestStaleAnswerRestartsClaude(t *testing.T) {
+	c, rec, p, _ := start(t)
+	defer func() {
+		if t.Failed() {
+			t.Logf("ops:\n%s", readLogs(t, p.Logs(), "ops"))
+		}
+	}()
+	rec.waitFor(t, func(s State) bool { return s.Status == StatusOK })
+	starts := func() int { return strings.Count(readLogs(t, p.Logs(), "ops"), `"kind":"claude_start"`) }
+	ends := func() int { return strings.Count(readLogs(t, p.Logs(), "ops"), `"kind":"fetch_end"`) }
+	waitEnds := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if ends() >= n {
+				return
+			}
+		}
+		t.Fatalf("%d readings, want %d", ends(), n)
+	}
+	if n := starts(); n != 1 {
+		t.Fatalf("%d claude starts after the first reading, want 1", n)
+	}
+	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, `"usage_source":"endpoint"`) {
+		t.Errorf("no usage_source in ops")
+	}
+
+	// Stale: one restart, and the reading asked again.
+	os.WriteFile(filepath.Join(p.Work(), "stale"), nil, 0o644)
+	c.FetchNow("wake")
+	waitEnds(2)
+	if n := starts(); n != 2 {
+		t.Errorf("%d claude starts after a stale answer, want 2", n)
+	}
+	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, "claude answered with a remembered value (replayed)") ||
+		!strings.Contains(ops, `"usage_source":"replayed"`) {
+		t.Errorf("stale answer not logged")
+	}
+
+	// Stale again within staleRestartEvery: no restart.
+	c.FetchNow("wake")
+	waitEnds(3)
+	if n := starts(); n != 2 {
+		t.Errorf("%d claude starts after a second stale answer, want 2", n)
+	}
+
+	// By hand: a new claude first, whatever the answers were.
+	os.Remove(filepath.Join(p.Work(), "stale"))
+	c.FetchNow("manual")
+	waitEnds(4)
+	if n := starts(); n != 3 {
+		t.Errorf("%d claude starts after a reading by hand, want 3", n)
+	}
+	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, "a reading asked for by hand; restarting claude") {
+		t.Errorf("restart by hand not logged")
 	}
 }

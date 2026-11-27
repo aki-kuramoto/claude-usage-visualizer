@@ -236,8 +236,9 @@ type Controller struct {
 
 	days *days.Watcher
 
-	claudePath string // the claude found for the resident process
-	loggedOut  bool   // the latest reading found claude not logged in
+	claudePath       string    // the claude found for the resident process
+	loggedOut        bool      // the latest reading found claude not logged in
+	lastStaleRestart time.Time // when claude was last restarted for answering with a remembered value
 
 	expiryTriggers chan string
 	lastExpiry     time.Time // when the latest look at the expiry ended
@@ -638,9 +639,23 @@ func (c *Controller) fetch(reason string) bool {
 
 	var rec usage.Record
 	var ans *claude.Answer
+	if reason == "manual" {
+		// Asked for by hand, usually because the values look wrong: a new
+		// claude answers from the endpoint rather than from what a
+		// long-running one remembers (see claude.Source).
+		c.restartResident(id, "a reading asked for by hand")
+	}
 	res, uerr := c.ensureResident(id)
 	if uerr == nil {
 		ans, uerr = res.Ask(id)
+	}
+	if uerr == nil && ans.Source.Stale() && c.mayRestartForStale() {
+		// claude answered with what it remembered, which may be from
+		// before a reset. Ask a new claude once.
+		c.restartResident(id, fmt.Sprintf("claude answered with a remembered value (%s)", ans.Source))
+		if res, uerr = c.ensureResident(id); uerr == nil {
+			ans, uerr = res.Ask(id)
+		}
 	}
 	if uerr != nil {
 		rec = usage.Failed(id, usage.MethodStreamJSONResident, at, *uerr)
@@ -677,6 +692,9 @@ func (c *Controller) fetch(reason string) bool {
 		}
 		if ans.CPU >= 0 {
 			end["cpu_ms"] = ans.CPU.Milliseconds()
+		}
+		if ans.Source != claude.SourceUnknown {
+			end["usage_source"] = ans.Source
 		}
 	}
 	c.log.Add(oplog.KindFetchEnd, id, end)
@@ -720,17 +738,43 @@ func (c *Controller) ensureResident(id string) (*claude.Resident, *usage.Error) 
 		return nil, &usage.Error{Stage: usage.StageSpawn, Reason: usage.ReasonStartFailed, Detail: err.Error()}
 	}
 	res = claude.New(claude.Config{
-		Path:    path,
-		Dir:     c.paths.Work(),
-		Env:     claude.Env(os.Environ(), path),
-		Timeout: claudeTimeout,
-		Log:     c.log,
+		Path:      path,
+		Dir:       c.paths.Work(),
+		Env:       claude.Env(os.Environ(), path),
+		Timeout:   claudeTimeout,
+		Log:       c.log,
+		DebugFile: filepath.Join(c.paths.Work(), "claude-debug.log"),
 	})
 	c.mu.Lock()
 	c.resident = res
 	c.claudePath = path
 	c.mu.Unlock()
 	return res, nil
+}
+
+// restartResident stops claude, logging why, so that the next request starts
+// a new one.
+func (c *Controller) restartResident(id, reason string) {
+	c.log.Add(oplog.KindClaudeKill, id, map[string]any{"reason": reason + "; restarting claude"})
+	c.stopResident()
+}
+
+// staleRestartEvery is how often, at most, claude is restarted because it
+// answered with a remembered value. When the endpoint really is turning
+// readings down, a new claude is turned down too, and asking it again and
+// again would only add to the load.
+var staleRestartEvery = 5 * time.Minute
+
+// mayRestartForStale tells whether claude may be restarted now for having
+// answered with a remembered value, and if so notes the time.
+func (c *Controller) mayRestartForStale() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.lastStaleRestart.IsZero() && time.Since(c.lastStaleRestart) < staleRestartEvery {
+		return false
+	}
+	c.lastStaleRestart = time.Now()
+	return true
 }
 
 func (c *Controller) stopResident() {
