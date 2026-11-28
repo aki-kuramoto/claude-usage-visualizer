@@ -32,7 +32,9 @@ echo '{"type":"system","subtype":"init","claude_code_version":"9.9.9"}'
 while IFS= read -r line; do
   if [ -e fail ]; then echo "broken on purpose" >&2; exit 3; fi
   if [ -n "$debug" ]; then
-    if [ -e stale ]; then
+    if [ -e snapshot ]; then
+      echo 'x [DEBUG] Usage read answered from a snapshot 59s old; endpoint not asked' >> "$debug"
+    elif [ -e stale ]; then
       echo 'x [DEBUG] fetchUtilization: /api/oauth/usage replayed - rate limited' >> "$debug"
     else
       echo 'x [DEBUG] fetchUtilization: 200 after 1 attempt(s)' >> "$debug"
@@ -465,5 +467,63 @@ func TestStaleAnswerRestartsClaude(t *testing.T) {
 	}
 	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, "a reading asked for by hand; restarting claude") {
 		t.Errorf("restart by hand not logged")
+	}
+}
+
+// A reading by hand answered from the usage claude remembers is followed,
+// once that has expired, by another reading.
+func TestManualReadingFollowsUpASnapshot(t *testing.T) {
+	savedLife, savedMargin := snapshotLife, followUpMargin
+	snapshotLife, followUpMargin = 0, 50*time.Millisecond
+	defer func() { snapshotLife, followUpMargin = savedLife, savedMargin }()
+
+	c, rec, p, _ := start(t)
+	defer func() {
+		if t.Failed() {
+			t.Logf("ops:\n%s", readLogs(t, p.Logs(), "ops"))
+		}
+	}()
+	rec.waitFor(t, func(s State) bool { return s.Status == StatusOK })
+	os.WriteFile(filepath.Join(p.Work(), "snapshot"), nil, 0o644)
+	c.FetchNow("manual")
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if strings.Contains(readLogs(t, p.Logs(), "ops"), `"reason":"manual_follow_up"`) {
+			break
+		}
+	}
+	ops := readLogs(t, p.Logs(), "ops")
+	if !strings.Contains(ops, `"reason":"manual_follow_up"`) || !strings.Contains(ops, `"snapshot_age_s":59`) ||
+		!strings.Contains(ops, `"follow_up_in_s":0`) {
+		t.Errorf("no follow-up reading")
+	}
+
+	// A scheduled reading answered from a snapshot is not followed up.
+	waitIdle := func() {
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			l := readLogs(t, p.Logs(), "ops")
+			if strings.Count(l, `"kind":"fetch_start"`) == strings.Count(l, `"kind":"fetch_end"`) {
+				return
+			}
+		}
+	}
+	waitIdle()
+	before := strings.Count(readLogs(t, p.Logs(), "ops"), `"reason":"manual_follow_up"`)
+	c.FetchNow("wake")
+	time.Sleep(500 * time.Millisecond)
+	waitIdle()
+	if after := strings.Count(readLogs(t, p.Logs(), "ops"), `"reason":"manual_follow_up"`); after != before {
+		t.Errorf("a scheduled reading was followed up (%d -> %d)", before, after)
+	}
+}
+
+func TestFollowUpWait(t *testing.T) {
+	for _, c := range []struct{ age, want time.Duration }{
+		{30 * time.Second, 32 * time.Second},
+		{-1, 62 * time.Second},
+		{90 * time.Second, 2 * time.Second},
+	} {
+		if got := followUpWait(c.age); got != c.want {
+			t.Errorf("followUpWait(%v) = %v, want %v", c.age, got, c.want)
+		}
 	}
 }

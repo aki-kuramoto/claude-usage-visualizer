@@ -14,6 +14,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +103,28 @@ func sourceOf(lines string) Source {
 	return SourceUnknown
 }
 
+// SnapshotLife is how long claude answers from the usage it remembers in
+// ~/.claude.json without asking the endpoint (SourceSnapshot).
+const SnapshotLife = 60 * time.Second
+
+// snapshotAgeLine finds how old the remembered usage was, in
+// "Usage read answered from a snapshot 30s old; endpoint not asked".
+var snapshotAgeLine = regexp.MustCompile(`answered from a snapshot (\d+)s old`)
+
+// snapshotAgeOf reads that age from the debug log lines one request added,
+// or gives -1.
+func snapshotAgeOf(lines string) time.Duration {
+	m := snapshotAgeLine.FindStringSubmatch(lines)
+	if m == nil {
+		return -1
+	}
+	s, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
+	return time.Duration(s) * time.Second
+}
+
 // Answer is what claude returned for one /usage request.
 type Answer struct {
 	// Text is the "result" of the result event: the /usage text.
@@ -116,6 +140,9 @@ type Answer struct {
 	CPU time.Duration
 	// Source is where the answer came from, when Config.DebugFile is set.
 	Source Source
+	// SnapshotAge is how old the remembered usage was when Source is
+	// SourceSnapshot, or -1.
+	SnapshotAge time.Duration
 }
 
 // Resident runs claude and sends it requests one at a time.
@@ -164,7 +191,7 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 			Detail: fmt.Sprintf("writing the request: %v", err)}
 	}
 
-	ans := &Answer{CPU: -1}
+	ans := &Answer{CPU: -1, SnapshotAge: -1}
 	timer := time.NewTimer(r.cfg.Timeout)
 	defer timer.Stop()
 	for {
@@ -181,7 +208,7 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 				if after := cpuTime(p); cpuBefore >= 0 && after >= 0 {
 					ans.CPU = after - cpuBefore
 				}
-				ans.Source = r.source(debugBefore)
+				ans.Source, ans.SnapshotAge = r.source(debugBefore)
 				if ev.IsError {
 					return ans, &usage.Error{Stage: usage.StageWait, Reason: usage.ReasonResultError,
 						Detail: fmt.Sprintf("claude reported an error (subtype %q)", ev.Subtype)}
@@ -238,13 +265,14 @@ func (r *Resident) debugSize() int64 {
 // source reads where the latest answer came from in what the debug log
 // gained past offset. claude may write its log a moment after it answers,
 // so a log that says nothing yet is read once more.
-func (r *Resident) source(offset int64) Source {
+func (r *Resident) source(offset int64) (Source, time.Duration) {
 	if r.cfg.DebugFile == "" {
-		return SourceUnknown
+		return SourceUnknown, -1
 	}
 	for try := 0; ; try++ {
-		if s := sourceOf(r.readDebug(offset)); s != SourceUnknown || try == 1 {
-			return s
+		lines := r.readDebug(offset)
+		if s := sourceOf(lines); s != SourceUnknown || try == 1 {
+			return s, snapshotAgeOf(lines)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

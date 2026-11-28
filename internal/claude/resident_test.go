@@ -221,6 +221,9 @@ func TestSourceFromDebugLog(t *testing.T) {
 		if ans.Source != w || ans.Source.Stale() != (w == SourceReplayed || w == SourceFailed) {
 			t.Errorf("request %d: source %q, want %q", i, ans.Source, w)
 		}
+		if wantAge := map[bool]time.Duration{true: 5 * time.Second, false: -1}[w == SourceSnapshot]; ans.SnapshotAge != wantAge {
+			t.Errorf("request %d: snapshot age %v, want %v", i, ans.SnapshotAge, wantAge)
+		}
 	}
 	if ops := opsText(t, logs); !strings.Contains(ops, `"--debug-file"`) {
 		t.Errorf("claude was not started with --debug-file:\n%s", ops)

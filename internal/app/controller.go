@@ -687,6 +687,19 @@ func (c *Controller) fetch(reason string) bool {
 		if ans.Source != claude.SourceUnknown {
 			end["usage_source"] = ans.Source
 		}
+		if ans.SnapshotAge >= 0 {
+			end["snapshot_age_s"] = int(ans.SnapshotAge / time.Second)
+		}
+		if reason == "manual" && ans.Source == claude.SourceSnapshot {
+			// Even a new claude answers from the usage some claude read
+			// less than a minute ago, which, right after a reset, is from
+			// before it. Read again once that has expired, so that a
+			// reading asked for by hand shows the endpoint's values within
+			// about a minute.
+			wait := followUpWait(ans.SnapshotAge)
+			end["follow_up_in_s"] = int(wait.Round(time.Second) / time.Second)
+			time.AfterFunc(wait, func() { c.FetchNow("manual_follow_up") })
+		}
 	}
 	c.log.Add(oplog.KindFetchEnd, id, end)
 
@@ -741,6 +754,27 @@ func (c *Controller) ensureResident(id string) (*claude.Resident, *usage.Error) 
 	c.claudePath = path
 	c.mu.Unlock()
 	return res, nil
+}
+
+// snapshotLife and followUpMargin decide followUpWait; they are variables
+// for the tests.
+var (
+	snapshotLife   = claude.SnapshotLife
+	followUpMargin = 2 * time.Second
+)
+
+// followUpWait is how long to wait before reading again after an answer
+// from remembered usage of the given age (-1 when unknown), so that claude
+// then asks the endpoint.
+func followUpWait(age time.Duration) time.Duration {
+	if age < 0 {
+		age = 0
+	}
+	wait := snapshotLife - age + followUpMargin
+	if wait < followUpMargin {
+		wait = followUpMargin
+	}
+	return wait
 }
 
 // restartResident stops claude, logging why, so that the next request starts
