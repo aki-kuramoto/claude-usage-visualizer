@@ -616,6 +616,7 @@ typedef NS_ENUM(NSInteger, CUVBoxKind) { CUVBoxClose, CUVBoxShade, CUVBoxMinimiz
 @property(nonatomic, strong) NSTextField *intervalField;
 @property(nonatomic, strong) NSStepper *intervalStepper;
 @property(nonatomic, strong) NSTextField *pathField;
+@property(nonatomic, strong) NSTextField *warmUpField;
 @property(nonatomic, strong) NSButton *onTopCheck;
 @property(nonatomic, strong) NSButton *expiryCheck;
 @property(nonatomic, strong) NSPopUpButton *languagePopup;
@@ -1461,6 +1462,7 @@ static CUVAppDelegate *delegate;
     self.intervalField.integerValue = interval;
     self.intervalStepper.integerValue = interval;
     self.pathField.stringValue = settings[@"claude_path"] ?: @"";
+    self.warmUpField.stringValue = settings[@"warm_up_times"] ?: @"";
     self.onTopCheck.state = [settings[@"always_on_top"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     self.expiryCheck.state = [settings[@"login_expiry_check"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     self.startCompactCheck.state = [settings[@"start_compact"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1537,6 +1539,10 @@ static CUVAppDelegate *delegate;
     self.pathField.placeholderString = [self T:@"claude_path_hint"];
     NSStackView *pathRow = [self row:@[ [NSTextField labelWithString:[self T:@"claude_path_label"]], self.pathField ]];
 
+    self.warmUpField = [NSTextField textFieldWithString:@""];
+    self.warmUpField.placeholderString = [self T:@"warm_up_hint"];
+    NSStackView *warmUpRow = [self row:@[ [NSTextField labelWithString:[self T:@"warm_up_label"]], self.warmUpField ]];
+
     self.onTopCheck = [NSButton checkboxWithTitle:[self T:@"always_on_top"] target:nil action:nil];
     self.expiryCheck = [NSButton checkboxWithTitle:[self T:@"login_expiry_check"] target:nil action:nil];
     self.startCompactCheck = [NSButton checkboxWithTitle:[self T:@"start_compact"] target:nil action:nil];
@@ -1576,7 +1582,7 @@ static CUVAppDelegate *delegate;
     NSStackView *buttons = [self row:@[ cancel, save ]];
 
     NSStackView *form = [NSStackView stackViewWithViews:@[
-        intervalRow, pathRow, self.onTopCheck, self.startCompactCheck, themeRow, languageRow, closeRow, self.expiryCheck,
+        intervalRow, pathRow, self.onTopCheck, self.startCompactCheck, themeRow, languageRow, closeRow, self.expiryCheck, warmUpRow,
         self.settingsError, self.settingsInfo, buttons
     ]];
     form.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -1592,6 +1598,7 @@ static CUVAppDelegate *delegate;
         [form.bottomAnchor constraintEqualToAnchor:w.contentView.bottomAnchor],
         [w.contentView.widthAnchor constraintEqualToConstant:480],
         [pathRow.widthAnchor constraintEqualToConstant:440],
+        [warmUpRow.widthAnchor constraintEqualToConstant:440],
         [buttons.trailingAnchor constraintEqualToAnchor:form.trailingAnchor constant:-20],
     ]];
 }
@@ -1608,6 +1615,7 @@ static CUVAppDelegate *delegate;
     NSDictionary *values = @{
         @"interval_minutes" : @(self.intervalField.integerValue),
         @"claude_path" : self.pathField.stringValue ?: @"",
+        @"warm_up_times" : self.warmUpField.stringValue ?: @"",
         // @YES and @NO, not @(a == b): the latter is a number, which JSON
         // writes as 1 or 0 rather than true or false.
         @"always_on_top" : self.onTopCheck.state == NSControlStateValueOn ? @YES : @NO,

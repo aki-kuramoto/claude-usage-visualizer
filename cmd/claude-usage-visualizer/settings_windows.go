@@ -44,6 +44,7 @@ type settingsWindow struct {
 	language windows.HWND
 	closeAct windows.HWND
 	expiry   windows.HWND
+	warmUp   windows.HWND
 	errLabel windows.HWND
 	info     windows.HWND
 	save     windows.HWND
@@ -191,6 +192,9 @@ func (sw *settingsWindow) build() {
 	sw.closeAct = sw.combo(sw.closes)
 
 	sw.expiry = sw.control("BUTTON", sw.T("login_expiry_check"), BS_AUTOCHECKBOX|BS_MULTILINE|WS_TABSTOP, 0, 0)
+	sw.label("warm_up_label")
+	sw.warmUp = sw.control("EDIT", "", ES_AUTOHSCROLL|WS_TABSTOP, WS_EX_CLIENTEDGE, 0)
+	sendMessage(sw.warmUp, EM_SETCUEBANNER, 1, uintptr(unsafe.Pointer(utf16Ptr(sw.T("warm_up_hint")))))
 	sw.errLabel = sw.control("STATIC", "", SS_LEFT|SS_NOPREFIX, 0, 0)
 	// Read-only, so that the paths can be selected and copied.
 	sw.info = sw.control("EDIT", "", ES_MULTILINE|ES_READONLY, 0, 0)
@@ -215,7 +219,7 @@ func (sw *settingsWindow) layOut() {
 	defer call(procReleaseDC, uintptr(sw.hwnd), uintptr(dc))
 	font := sw.font()
 	for _, h := range []windows.HWND{sw.interval, sw.updown, sw.unit, sw.path, sw.onTop, sw.compact, sw.theme,
-		sw.language, sw.closeAct, sw.expiry, sw.errLabel, sw.info, sw.save, sw.cancel} {
+		sw.language, sw.closeAct, sw.expiry, sw.warmUp, sw.errLabel, sw.info, sw.save, sw.cancel} {
 		sendMessage(h, WM_SETFONT, uintptr(font), 0)
 	}
 	for _, h := range sw.labels {
@@ -285,6 +289,10 @@ func (sw *settingsWindow) layOut() {
 
 	checkbox(sw.expiry, "login_expiry_check")
 
+	x = labelRow("warm_up_label")
+	place(sw.warmUp, x, y, pad+inner-x, rowH)
+	y += rowH + s.px(settingsGap)
+
 	if sw.errText != "" {
 		_, eh := measure(dc, sw.errText, font, inner)
 		place(sw.errLabel, pad, y, inner, eh)
@@ -338,6 +346,7 @@ func (sw *settingsWindow) load() {
 	sendMessage(sw.updown, UDM_SETPOS32, 0, uintptr(interval))
 	setWindowText(sw.interval, strconv.Itoa(interval))
 	setWindowText(sw.path, s.ClaudePath)
+	setWindowText(sw.warmUp, s.WarmUpTimes)
 	check := func(h windows.HWND, on bool) {
 		v := uintptr(0)
 		if on {
@@ -402,6 +411,7 @@ func (sw *settingsWindow) saveSettings() {
 	}
 	s.IntervalMinutes = n
 	s.ClaudePath = getWindowText(sw.path)
+	s.WarmUpTimes = getWindowText(sw.warmUp)
 	s.AlwaysOnTop = sendMessage(sw.onTop, BM_GETCHECK, 0, 0) == BST_CHECKED
 	s.StartCompact = sendMessage(sw.compact, BM_GETCHECK, 0, 0) == BST_CHECKED
 	s.LoginExpiryCheck = sendMessage(sw.expiry, BM_GETCHECK, 0, 0) == BST_CHECKED

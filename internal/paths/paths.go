@@ -34,5 +34,8 @@ func (p Paths) Work() string { return filepath.Join(p.Base, "work") }
 // Days is the file that says how much each day is used (see package days).
 func (p Paths) Days() string { return filepath.Join(p.Base, "days.setay") }
 
+// WarmUp is where the planned warm-up prompt is kept (see package warmup).
+func (p Paths) WarmUp() string { return filepath.Join(p.Base, "warm-up.json") }
+
 // Settings is the settings file.
 func (p Paths) Settings() string { return filepath.Join(p.Base, "settings.setay") }

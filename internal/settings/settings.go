@@ -19,6 +19,7 @@ import (
 	setay "github.com/aki-kuramoto/setay-go"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/theme"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/warmup"
 )
 
 const (
@@ -71,6 +72,10 @@ type Settings struct {
 	StartCompact bool `setay:"start_compact" json:"start_compact"`
 	// Theme chooses the look of the window (see package theme).
 	Theme theme.ID `setay:"theme" json:"theme"`
+	// WarmUpTimes are the times of day ("HH:MM", separated by commas or
+	// spaces) at which a minimal prompt starts the five-hour limit's period
+	// when none is running (see package warmup). Empty is off.
+	WarmUpTimes string `setay:"warm_up_times" json:"warm_up_times"`
 }
 
 // fields lists the settings in file order, with what the new-file template
@@ -96,6 +101,8 @@ var fields = []struct {
 		func(s Settings) any { return s.StartCompact }},
 	{"theme", "The look of the window: 'platinum' (in the style of Mac OS 8) or 'system7' (in the style of System 7).",
 		func(s Settings) any { return string(s.Theme) }},
+	{"warm_up_times", "Times of day, as 'HH:MM' separated by commas, at which a minimal prompt (Haiku, a few tens of tokens) starts the five-hour limit's period when none is running, so that its resets fall at predictable times. Times missed while the machine slept count once on waking. Empty is off.",
+		func(s Settings) any { return s.WarmUpTimes }},
 }
 
 // Default returns the settings used when there is no file.
@@ -132,6 +139,9 @@ func (s Settings) Validate() error {
 	default:
 		return fmt.Errorf("close_action must be %q, %q or %q, not %q",
 			CloseAsk, CloseWindow, CloseQuit, s.CloseAction)
+	}
+	if _, err := warmup.ParseTimes(s.WarmUpTimes); err != nil {
+		return fmt.Errorf("warm_up_times: %w", err)
 	}
 	if _, ok := theme.Get(s.Theme); !ok {
 		return fmt.Errorf("theme must be one of %q, not %q", theme.IDs(), s.Theme)

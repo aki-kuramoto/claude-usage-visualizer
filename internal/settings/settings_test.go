@@ -60,7 +60,7 @@ func TestSaveCreatesCommentedFile(t *testing.T) {
 func TestSaveKeepsCommentsAndUnchangedText(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.setay")
 	original := "# mine\n{\n\t# check often\n\tinterval_minutes = 5; # five\n\n\t# from my home\n\tclaude_path = \"${HOME}/bin/claude\";\n" +
-		"\talways_on_top;\n\tlanguage = 'system';\n\tclose_action = 'ask';\n\tlogin_expiry_check = true;\n\tstart_compact = false;\n\ttheme = 'platinum';\n}\n"
+		"\talways_on_top;\n\tlanguage = 'system';\n\tclose_action = 'ask';\n\tlogin_expiry_check = true;\n\tstart_compact = false;\n\ttheme = 'platinum';\n\twarm_up_times = '';\n}\n"
 	write(t, path, original)
 	t.Setenv("HOME", "/home/me")
 
@@ -137,6 +137,7 @@ func TestLoadRejects(t *testing.T) {
 		"{ language = 'fr'; }",
 		"{ close_action = 'minimize'; }",
 		"{ theme = 'aqua'; }",
+		"{ warm_up_times = '25:00'; }",
 		"{ not setay",
 	} {
 		write(t, path, body)
@@ -180,7 +181,7 @@ func TestOlderFileGetsNewEntries(t *testing.T) {
 		t.Fatalf("got %+v, %v", s, err)
 	}
 	res, err := Save(path, s)
-	if err != nil || strings.Join(res.Changed, ",") != "always_on_top,language,close_action,login_expiry_check,start_compact,theme" {
+	if err != nil || strings.Join(res.Changed, ",") != "always_on_top,language,close_action,login_expiry_check,start_compact,theme,warm_up_times" {
 		t.Fatalf("got %+v, %v", res, err)
 	}
 	body := read(t, path)

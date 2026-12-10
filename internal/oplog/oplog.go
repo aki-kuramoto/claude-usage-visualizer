@@ -41,6 +41,7 @@ const (
 	KindDaysLoaded     Kind = "days_loaded"  // days.setay was read (again)
 	KindDaysError      Kind = "days_error"   // days.setay could not be used
 	KindDaysMoved      Kind = "days_moved"   // past entries were moved to past_days
+	KindWarmUp         Kind = "warm_up"      // the warm-up prompt was planned, held back or sent
 	KindError          Kind = "error"        // anything else that went wrong
 )
 

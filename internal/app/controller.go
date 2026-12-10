@@ -25,6 +25,7 @@ import (
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/theme"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/usage"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/uuidv7"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/warmup"
 )
 
 // Version is the application's version, written to the operation log.
@@ -230,6 +231,7 @@ type Controller struct {
 	claudePath       string    // the claude found for the resident process
 	loggedOut        bool      // the latest reading found claude not logged in
 	lastStaleRestart time.Time // when claude was last restarted for answering with a remembered value
+	warmingUp        bool      // a warm-up prompt is being sent
 
 	expiryTriggers chan string
 	lastExpiry     time.Time // when the latest look at the expiry ended
@@ -569,6 +571,7 @@ func (c *Controller) Run(ctx context.Context) {
 				today = d
 				c.movePastDays(now)
 			}
+			c.warmUpTick(ctx, now)
 			if !c.loginRestored() {
 				continue // the next reading stays when it was
 			}
@@ -775,6 +778,92 @@ func followUpWait(age time.Duration) time.Duration {
 		wait = followUpMargin
 	}
 	return wait
+}
+
+// warmUpTick is called once a minute: when a warm-up time has come (see
+// package warmup), it sends the minimal prompt that starts the five-hour
+// limit's period, unless a period is already running. The new plan is saved
+// before anything is sent; if it cannot be saved, nothing is sent.
+func (c *Controller) warmUpTick(ctx context.Context, now time.Time) {
+	setting := c.State().Settings.WarmUpTimes
+	path := c.paths.WarmUp()
+	prev := warmup.Load(path)
+	st, d := warmup.Step(prev, setting, now, time.Local)
+	if st != prev {
+		if err := warmup.Save(path, st); err != nil {
+			c.log.Add(oplog.KindError, "", map[string]any{"what": "saving the warm-up plan; nothing sent", "error": err.Error()})
+			return
+		}
+	}
+	data := map[string]any{"decision": d, "next_at": FormatTime(st.NextAt)}
+	switch d {
+	case warmup.Off, warmup.Waiting:
+		return // nothing to say, every minute
+	case warmup.Malformed:
+		if prev.Times == "" && prev.NextAt.IsZero() {
+			return // said once already
+		}
+	case warmup.Send:
+		if until, running := c.periodRunning(now); running {
+			data["decision"] = "period_running"
+			data["period_ends"] = FormatTime(until)
+			break
+		}
+		c.mu.Lock()
+		busy := c.warmingUp
+		c.warmingUp = true
+		c.mu.Unlock()
+		if busy {
+			data["decision"] = "already_sending"
+			break
+		}
+		go c.sendWarmUp(ctx)
+		return
+	}
+	c.log.Add(oplog.KindWarmUp, "", data)
+}
+
+// periodRunning tells whether the five-hour limit's period is running at
+// now, by the reset time of the latest reading; a period's end does not move,
+// so an old reading still tells.
+func (c *Controller) periodRunning(now time.Time) (time.Time, bool) {
+	for _, l := range c.State().Limits {
+		if usage.WindowOf(l.Label) != 5*time.Hour || l.ResetsAt == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, l.ResetsAt); err == nil && t.After(now) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// sendWarmUp sends the minimal prompt, logs what it cost, and reads the
+// usage a minute later, once claude's remembered usage has expired, to show
+// the period that has started.
+func (c *Controller) sendWarmUp(ctx context.Context) {
+	defer func() {
+		c.mu.Lock()
+		c.warmingUp = false
+		c.mu.Unlock()
+	}()
+	start := time.Now()
+	data := map[string]any{"decision": "sent"}
+	path, err := c.ClaudePath()
+	if err == nil {
+		var r claude.WarmUpResult
+		r, err = claude.WarmUp(ctx, path, c.paths.Work(), claude.Env(os.Environ(), path))
+		data["result"] = r
+	}
+	data["duration_ms"] = time.Since(start).Milliseconds()
+	if err != nil {
+		data["decision"] = "failed"
+		data["error"] = err.Error()
+		c.log.Add(oplog.KindWarmUp, "", data)
+		return
+	}
+	c.log.Add(oplog.KindWarmUp, "", data)
+	time.AfterFunc(snapshotLife+followUpMargin, func() { c.FetchNow("warm_up") })
 }
 
 // restartResident stops claude, logging why, so that the next request starts

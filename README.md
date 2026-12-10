@@ -103,6 +103,7 @@ Change them in the settings window (Cmd+, on macOS, Ctrl+, on Windows) or in `se
 | `login_expiry_check` | `true` | Check when the login expires (see below). |
 | `start_compact` | `false` | Start in the compact view. Switching while running is not written back here. |
 | `theme` | `'platinum'` | The look of the window: `'platinum'` or `'system7'`. |
+| `warm_up_times` | `''` | Times of day at which to start the five-hour period, such as `'08:00, 13:00'` (see below). Empty is off. |
 
 ## Days
 
@@ -157,6 +158,15 @@ That question is Claude Code's safety check, and your answer is written to Claud
 - `ok` is `true` when `norm` could be made. Otherwise `error` has `stage`, `reason` and `detail`.
 - The limit labels are kept as Claude Code prints them (`Current session`, `Current week (all models)`, ...).
 - To find the latest values, use the last line whose `ok` is `true`.
+
+## Starting the five-hour period at set times
+
+The five-hour limit's period begins with the first use after the previous one has ended. With `warm_up_times`, the app sends a minimal prompt at the times you choose, so that the period starts then and its reset falls at a predictable time. For example, `'08:00, 13:00, 18:00, 23:00'` makes a period start at 8 in the morning (resetting at 13:00), and so on. It is off unless you set times.
+
+- Nothing is sent while a five-hour period is already running: the prompt would not change when the period resets.
+- The prompt goes to Haiku, with Claude Code's own system prompt replaced by one line and no tools ("Reply with 'hi' only."). One prompt used about 5,700 input tokens (mostly context Claude Code adds by itself) and 4 output tokens, about $0.0013 at list price.
+- The times are in the machine's time zone. A time missed while the machine slept is sent on waking, but times missed together count once: the app keeps only the next planned time, moves it past now before sending, and never sends twice within 30 minutes. Turning the feature on, or changing the times, never sends at once.
+- The plan is kept in `warm-up.json`, and the operation log records each prompt (`warm_up`) with what it cost.
 
 ## For agents (MCP)
 
@@ -311,6 +321,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `login_expiry_check` | `true` | ログインの期限を確かめます (下の「ログインの期限の確認」)。 |
 | `start_compact` | `false` | 起動した直後に小さく表示します。動いている間の切り替えは、ここには書き戻しません。 |
 | `theme` | `'platinum'` | ウィンドウの見た目。`'platinum'` か `'system7'`。 |
+| `warm_up_times` | `''` | 5 時間枠を始める時刻。`'08:00, 13:00'` のように書きます (下の説明)。空ならオフ。 |
 
 ## 日の設定
 
@@ -365,6 +376,15 @@ Claude Code のログインには期限があります。期限が近づくと�
 - `norm` を作れたときは `ok` が `true` です。そうでないときは、`error` に `stage`、`reason`、`detail` が入ります。
 - 枠の名前は、Claude Code が出したとおり (`Current session`、`Current week (all models)` など) で持ちます。
 - 最新の値は、`ok` が `true` の最後の行から取ってください。
+
+## 5 時間枠を決まった時刻に始める
+
+5 時間枠は、前の枠が終わったあとの最初の利用で始まります。`warm_up_times` を設定すると、アプリが決めた時刻に最小限のプロンプトを送り、その時刻に枠を始めます。リセットの時刻が予想しやすくなります。例えば `'08:00, 13:00, 18:00, 23:00'` なら、朝 8 時に枠が始まり (リセットは 13:00)、以下同じです。時刻を設定しない限りオフです。
+
+- 5 時間枠がもう動いている間は送りません。送ってもリセットの時刻は変わらないためです。
+- プロンプトは Haiku に送ります。Claude Code のシステムプロンプトを 1 行に置き換え、ツールもなくしています (「Reply with 'hi' only.」)。1 回で入力が約 5,700 トークン (大半は Claude Code が自分で足す文脈)、出力が 4 トークン、定価の換算で約 0.0013 ドルでした。
+- 時刻はマシンのタイムゾーンで解釈します。スリープ中に過ぎた時刻は起きたときに送りますが、まとめて過ぎた時刻は 1 回と数えます。アプリは次に送る予定の時刻を 1 つだけ持ち、送る前にそれを今より後へ進めて保存し、30 分以内に 2 回送ることはしません。機能をオンにしたときや時刻を変えたときに、すぐ送ることはありません。
+- 予定は `warm-up.json` に保存し、送るたびに動作の記録 (`warm_up`) に費用と一緒に残します。
 
 ## エージェントから使う (MCP)
 
