@@ -28,11 +28,11 @@ func TestMain(m *testing.M) {
 // fakeDebugLines are what claude's debug log says about where an answer
 // came from, by the names FAKE_SOURCES lists.
 var fakeDebugLines = map[string]string{
-	"endpoint": "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: GET /api/oauth/usage (attempt 1)\n" +
+	"endpoint": "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: GET <endpoint> (attempt 1)\n" +
 		"2026-11-27T02:22:10.476Z [DEBUG] fetchUtilization: 200 after 1 attempt(s)\n",
 	"snapshot": "2026-11-27T02:22:10.276Z [DEBUG] Usage read answered from a snapshot 5s old; endpoint not asked\n",
-	"replayed": "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: /api/oauth/usage replayed \u2014 rate limited\n",
-	"failed":   "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: GET /api/oauth/usage (attempt 1)\n",
+	"replayed": "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: <endpoint> replayed \u2014 rate limited\n",
+	"failed":   "2026-11-27T02:22:10.276Z [DEBUG] fetchUtilization: GET <endpoint> (attempt 1)\n",
 	"none":     "2026-11-27T02:22:10.276Z [DEBUG] something else\n",
 }
 

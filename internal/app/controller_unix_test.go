@@ -35,7 +35,7 @@ while IFS= read -r line; do
     if [ -e snapshot ]; then
       echo 'x [DEBUG] Usage read answered from a snapshot 59s old; endpoint not asked' >> "$debug"
     elif [ -e stale ]; then
-      echo 'x [DEBUG] fetchUtilization: /api/oauth/usage replayed - rate limited' >> "$debug"
+      echo 'x [DEBUG] fetchUtilization: <endpoint> replayed - rate limited' >> "$debug"
     else
       echo 'x [DEBUG] fetchUtilization: 200 after 1 attempt(s)' >> "$debug"
     fi
