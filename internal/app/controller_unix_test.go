@@ -27,7 +27,11 @@ const fakeClaude = `#!/bin/sh
 case "$*" in
   *"Reply with 'hi' only."*)
     echo sent >> warmed
-    echo '{"type":"result","subtype":"success","is_error":false,"result":"hi","total_cost_usd":0.0001,"usage":{"input_tokens":20,"output_tokens":2}}'
+    if [ -e refuse ]; then
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"Usage limit reached","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}'
+    else
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"hi","total_cost_usd":0.0001,"usage":{"input_tokens":20,"output_tokens":2}}'
+    fi
     exit 0;;
 esac
 debug=
@@ -535,45 +539,77 @@ func TestFollowUpWait(t *testing.T) {
 	}
 }
 
-// A warm-up time that has passed sends the minimal prompt once, logs it, and
-// plans the next time; the next ticks send nothing more.
-func TestWarmUpSendsOnce(t *testing.T) {
+// warmUpApp starts a controller whose warm-up setting allows a period to
+// start now (the chosen time is five hours ahead), ticking every 100 ms.
+// When refuse is true, the fake claude turns the prompt down.
+func warmUpApp(t *testing.T, refuse bool) paths.Paths {
+	t.Helper()
 	saved := minuteTick
 	minuteTick = 100 * time.Millisecond
-	defer func() { minuteTick = saved }()
+	t.Cleanup(func() { minuteTick = saved })
 
 	p := paths.Paths{Base: t.TempDir()}
 	fake := filepath.Join(p.Base, "claude")
 	os.WriteFile(fake, []byte(fakeClaude), 0o755)
+	if refuse {
+		os.MkdirAll(p.Work(), 0o755)
+		os.WriteFile(filepath.Join(p.Work(), "refuse"), nil, 0o644)
+	}
 	s := settings.Default()
 	s.ClaudePath = fake
-	s.WarmUpTimes = "08:00"
-	// Planned for a time that has passed (the machine slept through it).
-	warmup.Save(p.WarmUp(), warmup.State{Times: "08:00", NextAt: time.Now().Add(-3 * time.Hour)})
-	rec := &recorder{}
-	c := New(p, oplog.New(p.Logs(), nil, nil), s, rec.publish)
+	s.WarmUpTimes = time.Now().Add(warmup.Period + 2*time.Minute).Format("15:04")
+	c := New(p, oplog.New(p.Logs(), nil, nil), s, (&recorder{}).publish)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { c.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
+	t.Cleanup(func() { cancel(); <-done })
 
-	warmed := filepath.Join(p.Work(), "warmed")
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if strings.Contains(readLogs(t, p.Logs(), "ops"), `"decision":"sent"`) {
+		ops := readLogs(t, p.Logs(), "ops")
+		if strings.Contains(ops, `"decision":"sent"`) || strings.Contains(ops, `"decision":"failed"`) {
 			break
 		}
 	}
 	time.Sleep(time.Second) // ten more ticks
-	data, _ := os.ReadFile(warmed)
-	if strings.Count(string(data), "sent") != 1 {
-		t.Fatalf("sent %d times\n%s", strings.Count(string(data), "sent"), readLogs(t, p.Logs(), "ops"))
+	return p
+}
+
+func sends(t *testing.T, p paths.Paths) int {
+	data, _ := os.ReadFile(filepath.Join(p.Work(), "warmed"))
+	return strings.Count(string(data), "sent")
+}
+
+// With no period running and the chosen time left free, the prompt is sent
+// once; the period it started holds the next ticks back.
+func TestWarmUpSendsOnce(t *testing.T) {
+	p := warmUpApp(t, false)
+	if n := sends(t, p); n != 1 {
+		t.Fatalf("sent %d times\n%s", n, readLogs(t, p.Logs(), "ops"))
 	}
 	st := warmup.Load(p.WarmUp())
-	if !st.NextAt.After(time.Now()) || st.LastSentAt.IsZero() {
+	if st.StartedAt.IsZero() || st.LastAttemptAt.IsZero() {
 		t.Errorf("state %+v", st)
 	}
-	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, `"input_tokens":20`) {
-		t.Errorf("cost not logged")
+	ops := readLogs(t, p.Logs(), "ops")
+	if !strings.Contains(ops, `"input_tokens":20`) || !strings.Contains(ops, `"decision":"own_period"`) {
+		t.Errorf("ops:\n%s", ops)
+	}
+}
+
+// A prompt the model did not answer is not taken as a start, and is not
+// tried again within warmup.MinGap.
+func TestWarmUpRefusedIsNotAStart(t *testing.T) {
+	p := warmUpApp(t, true)
+	if n := sends(t, p); n != 1 {
+		t.Fatalf("tried %d times\n%s", n, readLogs(t, p.Logs(), "ops"))
+	}
+	st := warmup.Load(p.WarmUp())
+	if !st.StartedAt.IsZero() || st.LastAttemptAt.IsZero() {
+		t.Errorf("state %+v", st)
+	}
+	ops := readLogs(t, p.Logs(), "ops")
+	if !strings.Contains(ops, "the model did not answer") || !strings.Contains(ops, `"decision":"too_soon"`) {
+		t.Errorf("ops:\n%s", ops)
 	}
 }
 
@@ -585,16 +621,11 @@ func TestWarmUpHeldBackWhileRunning(t *testing.T) {
 	c := New(p, oplog.New(p.Logs(), nil, nil), s, nil)
 	now := time.Now()
 	c.state.Limits = []Limit{{Label: "Current session", UsedPct: 10, ResetsAt: FormatTime(now.Add(2 * time.Hour))}}
-	warmup.Save(p.WarmUp(), warmup.State{Times: "08:00", NextAt: now.Add(-time.Minute)})
 	c.warmUpTick(context.Background(), now)
 	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, `"decision":"period_running"`) {
 		t.Errorf("ops:\n%s", ops)
 	}
 	if _, err := os.Stat(filepath.Join(p.Work(), "warmed")); err == nil {
 		t.Error("sent while the period was running")
-	}
-	// The plan moved on all the same.
-	if st := warmup.Load(p.WarmUp()); !st.NextAt.After(now) {
-		t.Errorf("state %+v", st)
 	}
 }

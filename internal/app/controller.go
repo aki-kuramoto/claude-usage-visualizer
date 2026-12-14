@@ -228,10 +228,11 @@ type Controller struct {
 
 	days *days.Watcher
 
-	claudePath       string    // the claude found for the resident process
-	loggedOut        bool      // the latest reading found claude not logged in
-	lastStaleRestart time.Time // when claude was last restarted for answering with a remembered value
-	warmingUp        bool      // a warm-up prompt is being sent
+	claudePath       string          // the claude found for the resident process
+	loggedOut        bool            // the latest reading found claude not logged in
+	lastStaleRestart time.Time       // when claude was last restarted for answering with a remembered value
+	warmingUp        bool            // a warm-up prompt is being sent
+	lastWarmUp       warmup.Decision // the latest warm-up decision logged
 
 	expiryTriggers chan string
 	lastExpiry     time.Time // when the latest look at the expiry ended
@@ -780,55 +781,59 @@ func followUpWait(age time.Duration) time.Duration {
 	return wait
 }
 
-// warmUpTick is called once a minute: when a warm-up time has come (see
-// package warmup), it sends the minimal prompt that starts the five-hour
-// limit's period, unless a period is already running. The new plan is saved
-// before anything is sent; if it cannot be saved, nothing is sent.
+// warmUpTick is called once a minute: it starts the five-hour limit's
+// period with the minimal prompt whenever package warmup's rule says so
+// (none running, and the next chosen time left free). The attempt is saved
+// before the prompt is sent; if it cannot be saved, nothing is sent.
+// Decisions are logged when they change, not every minute.
 func (c *Controller) warmUpTick(ctx context.Context, now time.Time) {
 	setting := c.State().Settings.WarmUpTimes
 	path := c.paths.WarmUp()
-	prev := warmup.Load(path)
-	st, d := warmup.Step(prev, setting, now, time.Local)
-	if st != prev {
-		if err := warmup.Save(path, st); err != nil {
-			c.log.Add(oplog.KindError, "", map[string]any{"what": "saving the warm-up plan; nothing sent", "error": err.Error()})
-			return
-		}
-	}
-	data := map[string]any{"decision": d, "next_at": FormatTime(st.NextAt)}
-	switch d {
-	case warmup.Off, warmup.Waiting:
-		return // nothing to say, every minute
-	case warmup.Malformed:
-		if prev.Times == "" && prev.NextAt.IsZero() {
-			return // said once already
-		}
-	case warmup.Send:
-		if until, running := c.periodRunning(now); running {
-			data["decision"] = "period_running"
-			data["period_ends"] = FormatTime(until)
-			break
-		}
+	periodEnds, _ := c.periodRunning(now)
+	st, d, next := warmup.Decide(warmup.Load(path), setting, now, periodEnds, time.Local)
+	if d == warmup.Send {
 		c.mu.Lock()
 		busy := c.warmingUp
-		c.warmingUp = true
+		if !busy {
+			c.warmingUp = true
+		}
 		c.mu.Unlock()
 		if busy {
-			data["decision"] = "already_sending"
-			break
+			return // the last prompt is still going out
 		}
-		go c.sendWarmUp(ctx)
+		if err := warmup.Save(path, st); err != nil {
+			c.mu.Lock()
+			c.warmingUp = false
+			c.mu.Unlock()
+			c.log.Add(oplog.KindError, "", map[string]any{"what": "saving the warm-up attempt; nothing sent", "error": err.Error()})
+			return
+		}
+		go c.sendWarmUp(ctx, path)
 		return
+	}
+	c.mu.Lock()
+	changed := c.lastWarmUp != d
+	c.lastWarmUp = d
+	c.mu.Unlock()
+	if !changed || d == warmup.Off {
+		return
+	}
+	data := map[string]any{"decision": d, "next_time": FormatTime(next)}
+	if d == warmup.Running {
+		data["period_ends"] = FormatTime(periodEnds)
+	}
+	if d == warmup.OwnRunning {
+		data["started_at"] = FormatTime(st.StartedAt)
 	}
 	c.log.Add(oplog.KindWarmUp, "", data)
 }
 
-// periodRunning tells whether the five-hour limit's period is running at
-// now, by the reset time of the latest reading; a period's end does not move,
-// so an old reading still tells.
+// periodRunning tells when the five-hour limit's period running at now ends,
+// by the reset time of the latest reading; a period's end does not move, so
+// an old reading still tells.
 func (c *Controller) periodRunning(now time.Time) (time.Time, bool) {
 	for _, l := range c.State().Limits {
-		if usage.WindowOf(l.Label) != 5*time.Hour || l.ResetsAt == "" {
+		if usage.WindowOf(l.Label) != warmup.Period || l.ResetsAt == "" {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339, l.ResetsAt); err == nil && t.After(now) {
@@ -838,10 +843,15 @@ func (c *Controller) periodRunning(now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// sendWarmUp sends the minimal prompt, logs what it cost, and reads the
-// usage a minute later, once claude's remembered usage has expired, to show
-// the period that has started.
-func (c *Controller) sendWarmUp(ctx context.Context) {
+// sendWarmUp sends the minimal prompt and logs what it cost. Only when the
+// model answered is the period taken as started (warmup.State.StartedAt);
+// a prompt turned down, say because the limit is still reached, is not. The
+// usage is read again a minute later, once claude's remembered usage has
+// expired, to show the period.
+func (c *Controller) sendWarmUp(ctx context.Context, path string) {
+	c.mu.Lock()
+	c.lastWarmUp = warmup.Send
+	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		c.warmingUp = false
@@ -849,10 +859,10 @@ func (c *Controller) sendWarmUp(ctx context.Context) {
 	}()
 	start := time.Now()
 	data := map[string]any{"decision": "sent"}
-	path, err := c.ClaudePath()
+	claudePath, err := c.ClaudePath()
 	if err == nil {
 		var r claude.WarmUpResult
-		r, err = claude.WarmUp(ctx, path, c.paths.Work(), claude.Env(os.Environ(), path))
+		r, err = claude.WarmUp(ctx, claudePath, c.paths.Work(), claude.Env(os.Environ(), claudePath))
 		data["result"] = r
 	}
 	data["duration_ms"] = time.Since(start).Milliseconds()
@@ -861,6 +871,11 @@ func (c *Controller) sendWarmUp(ctx context.Context) {
 		data["error"] = err.Error()
 		c.log.Add(oplog.KindWarmUp, "", data)
 		return
+	}
+	st := warmup.Load(path)
+	st.StartedAt = start
+	if err := warmup.Save(path, st); err != nil {
+		c.log.Add(oplog.KindError, "", map[string]any{"what": "saving the warm-up start", "error": err.Error()})
 	}
 	c.log.Add(oplog.KindWarmUp, "", data)
 	time.AfterFunc(snapshotLife+followUpMargin, func() { c.FetchNow("warm_up") })

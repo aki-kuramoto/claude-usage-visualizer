@@ -1,20 +1,22 @@
 // Package warmup decides when to send the minimal prompt that starts the
-// five-hour limit's period at times the user chose (the warm_up_times
-// setting), and keeps that decision from ever sending a burst of prompts.
+// five-hour limit's period, and keeps that decision from ever sending a
+// burst of prompts.
 //
 // The five-hour period starts with the first use after the previous one has
-// ended. Starting it at chosen times, at the cost of a tiny prompt, makes
-// its resets fall at predictable times of the day.
+// ended. The aim is to keep a period always running, at the cost of a tiny
+// prompt now and then, with periods starting at the times the user chose
+// (the warm_up_times setting), so that resets fall at predictable times.
 //
-// The safeguards, in order:
-//   - Only one planned time is kept (State.NextAt). When it has passed, it is
-//     moved to the first chosen time after now, and saved, before anything
-//     is sent: times missed while the machine slept collapse into one, and a
-//     crash right after saving loses that prompt rather than sending it
-//     twice.
-//   - Nothing is sent within MinGap of the last send (State.LastSentAt),
-//     whatever the clock or the saved state say.
-//   - The caller sends nothing while a five-hour period is already running.
+// So the rule is to start a period whenever none is running, except:
+//   - while a period is running, by the latest reading or because a prompt
+//     of ours succeeded less than five hours ago;
+//   - when a period started now would still be running at the next chosen
+//     time (with Leeway), so that one could not start there: the prompt
+//     waits for that time instead.
+//
+// Nothing is sent within MinGap of the last attempt, whatever the readings,
+// the clock or the saved state say, and an attempt is saved before it is
+// made, so that a crash cannot send twice.
 package warmup
 
 import (
@@ -29,8 +31,15 @@ import (
 	"time"
 )
 
-// MinGap is the least time between two prompts.
+// Period is the length of the five-hour limit's period.
+const Period = 5 * time.Hour
+
+// MinGap is the least time between two attempts.
 const MinGap = 30 * time.Minute
+
+// Leeway is how far past a chosen time a period may still end and count as
+// leaving that time free: reset times vary by a minute or two.
+const Leeway = 15 * time.Minute
 
 // Clock is a time of day.
 type Clock struct{ Hour, Minute int }
@@ -87,59 +96,63 @@ func Next(times []Clock, t time.Time, loc *time.Location) time.Time {
 
 // State is what is kept between runs.
 type State struct {
-	// Times is the setting NextAt was planned from; a different setting
-	// means planning again.
-	Times string `json:"times"`
-	// NextAt is the one planned time; zero when off.
-	NextAt time.Time `json:"next_at"`
-	// LastSentAt is when a prompt was last sent (or about to be).
-	LastSentAt time.Time `json:"last_sent_at"`
+	// LastAttemptAt is when a prompt was last sent, or about to be: it is
+	// saved before the prompt goes out.
+	LastAttemptAt time.Time `json:"last_attempt_at"`
+	// StartedAt is when a prompt last succeeded (the model answered). A
+	// period is taken as running until Period after it, whatever the
+	// readings say.
+	StartedAt time.Time `json:"started_at"`
+	// LastSentAt is what the first version of this package called
+	// LastAttemptAt; Load takes it over.
+	LastSentAt time.Time `json:"last_sent_at,omitempty"`
 }
 
-// Decision is what Step decided.
+// Decision is what Decide decided.
 type Decision string
 
 const (
-	Off       Decision = "off"       // no times are set
-	Planned   Decision = "planned"   // NextAt was (re)planned; nothing is due
-	Waiting   Decision = "waiting"   // NextAt has not come
-	Send      Decision = "send"      // NextAt has come: send now
-	TooSoon   Decision = "too_soon"  // NextAt has come, but within MinGap of the last send
-	Malformed Decision = "bad_times" // the setting cannot be read
+	Off         Decision = "off"            // no times are set
+	Malformed   Decision = "bad_times"      // the setting cannot be read
+	Running     Decision = "period_running" // the latest reading shows a period running
+	OwnRunning  Decision = "own_period"     // a prompt of ours succeeded less than Period ago
+	WaitForTime Decision = "wait_for_time"  // a period started now would cover the next chosen time
+	TooSoon     Decision = "too_soon"       // the last attempt was less than MinGap ago
+	Send        Decision = "send"           // send now
 )
 
-// Step decides at now what to do, and returns the new state, to be saved
-// before anything is sent. On Send, the new state already has LastSentAt set
-// to now and NextAt moved past now.
-func Step(st State, setting string, now time.Time, loc *time.Location) (State, Decision) {
+// Decide decides at now whether to send. periodEnds is when the running
+// five-hour period ends by the latest reading, or the zero time when the
+// readings show none. On Send, the returned state has LastAttemptAt set to
+// now, and must be saved before the prompt is sent; the caller sets
+// StartedAt, and saves again, only once the prompt has succeeded. next is
+// the next chosen time, for the log.
+func Decide(st State, setting string, now, periodEnds time.Time, loc *time.Location) (State, Decision, time.Time) {
 	times, err := ParseTimes(setting)
 	if err != nil {
-		return State{LastSentAt: st.LastSentAt}, Malformed
+		return st, Malformed, time.Time{}
 	}
 	if len(times) == 0 {
-		return State{LastSentAt: st.LastSentAt}, Off
+		return st, Off, time.Time{}
 	}
-	// A new setting, a first start, or a planned time further away than any
-	// setting allows (the clock went back): plan from now, and send nothing
-	// now. Turning the feature on never sends at once.
-	if st.Times != setting || st.NextAt.IsZero() || st.NextAt.Sub(now) > 24*time.Hour+time.Minute {
-		return State{Times: setting, NextAt: Next(times, now, loc), LastSentAt: st.LastSentAt}, Planned
+	next := Next(times, now, loc)
+	switch {
+	case periodEnds.After(now):
+		return st, Running, next
+	case !st.StartedAt.IsZero() && now.Before(st.StartedAt.Add(Period)) && !now.Before(st.StartedAt):
+		return st, OwnRunning, next
+	case now.Add(Period).After(next.Add(Leeway)):
+		return st, WaitForTime, next
 	}
-	if now.Before(st.NextAt) {
-		return st, Waiting
+	if gap := now.Sub(st.LastAttemptAt); !st.LastAttemptAt.IsZero() && gap < MinGap && gap > -MinGap {
+		return st, TooSoon, next
 	}
-	// The planned time has come, perhaps long ago: plan the next from now,
-	// so that missed times count once.
-	st.NextAt = Next(times, now, loc)
-	if gap := now.Sub(st.LastSentAt); !st.LastSentAt.IsZero() && gap < MinGap && gap > -MinGap {
-		return st, TooSoon
-	}
-	st.LastSentAt = now
-	return st, Send
+	st.LastAttemptAt = now
+	return st, Send, next
 }
 
 // Load reads the state from path; a missing or unreadable file gives the
-// zero state, which plans afresh and sends nothing at once.
+// zero state.
 func Load(path string) State {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -149,6 +162,10 @@ func Load(path string) State {
 	if json.Unmarshal(data, &st) != nil {
 		return State{}
 	}
+	if st.LastAttemptAt.IsZero() {
+		st.LastAttemptAt = st.LastSentAt
+	}
+	st.LastSentAt = time.Time{}
 	return st
 }
 

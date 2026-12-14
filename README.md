@@ -103,7 +103,7 @@ Change them in the settings window (Cmd+, on macOS, Ctrl+, on Windows) or in `se
 | `login_expiry_check` | `true` | Check when the login expires (see below). |
 | `start_compact` | `false` | Start in the compact view. Switching while running is not written back here. |
 | `theme` | `'platinum'` | The look of the window: `'platinum'` or `'system7'`. |
-| `warm_up_times` | `''` | Times of day at which to start the five-hour period, such as `'08:00, 13:00'` (see below). Empty is off. |
+| `warm_up_times` | `''` | Keep the five-hour period started, with periods starting at these times of day, such as `'08:00, 13:00'` (see below). Empty is off. |
 
 ## Days
 
@@ -159,14 +159,17 @@ That question is Claude Code's safety check, and your answer is written to Claud
 - The limit labels are kept as Claude Code prints them (`Current session`, `Current week (all models)`, ...).
 - To find the latest values, use the last line whose `ok` is `true`.
 
-## Starting the five-hour period at set times
+## Keeping the five-hour period started
 
-The five-hour limit's period begins with the first use after the previous one has ended. With `warm_up_times`, the app sends a minimal prompt at the times you choose, so that the period starts then and its reset falls at a predictable time. For example, `'08:00, 13:00, 18:00, 23:00'` makes a period start at 8 in the morning (resetting at 13:00), and so on. It is off unless you set times.
+The five-hour limit's period begins with the first use after the previous one has ended. With `warm_up_times`, the app keeps a period started, with a minimal prompt whenever none is running, and lines the periods up with the times you choose: those are the times at which you want a period to start. It is off unless you set times.
 
-- Nothing is sent while a five-hour period is already running: the prompt would not change when the period resets.
+- When no period is running, the app starts one, except when that period would still be running at the next chosen time (it would end more than 15 minutes after it): then it waits for that time.
+- For example, with `'07:00, 12:00, 17:00, 22:00'`, periods start at 7, 12, 17 and 22 o'clock; after the one started at 22:00 ends at 3:00, the next waits for 7:00. With `'08:00'` alone, periods follow each other from 8:00 (8, 13, 18, 23 o'clock), and the one that would cover 8:00 waits for it. If a period you started yourself ends at 13:00 with times at 7, 12, 17 and 22, the next one waits for 17:00, since one started at 13:00 would cover 17:00.
+- Nothing is sent while a period is running, by the latest reading, or for five hours after a prompt of the app's own was answered. A prompt the model did not answer (the limit still reached, say) does not count as a start, and is tried again no sooner than 30 minutes later.
 - The prompt goes to Haiku, with Claude Code's own system prompt replaced by one line and no tools ("Reply with 'hi' only."). One prompt used about 5,700 input tokens (mostly context Claude Code adds by itself) and 4 output tokens, about $0.0013 at list price.
-- The times are in the machine's time zone. A time missed while the machine slept is sent on waking, but times missed together count once: the app keeps only the next planned time, moves it past now before sending, and never sends twice within 30 minutes. Turning the feature on, or changing the times, never sends at once.
-- The plan is kept in `warm-up.json`, and the operation log records each prompt (`warm_up`) with what it cost.
+- Never two prompts within 30 minutes; the attempt is saved before the prompt goes out, so a crash cannot send twice. The times are in the machine's time zone.
+- If you use the same account on several machines, turn this on on one of them only: otherwise they may each send a prompt at the same moment.
+- The last attempt and start are kept in `warm-up.json`; the operation log records each prompt (`warm_up`) with what it cost, and each change of decision.
 
 ## For agents (MCP)
 
@@ -321,7 +324,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `login_expiry_check` | `true` | ログインの期限を確かめます (下の「ログインの期限の確認」)。 |
 | `start_compact` | `false` | 起動した直後に小さく表示します。動いている間の切り替えは、ここには書き戻しません。 |
 | `theme` | `'platinum'` | ウィンドウの見た目。`'platinum'` か `'system7'`。 |
-| `warm_up_times` | `''` | 5 時間枠を始める時刻。`'08:00, 13:00'` のように書きます (下の説明)。空ならオフ。 |
+| `warm_up_times` | `''` | 5 時間枠を始めておき、その始まりをこの時刻にそろえます。`'08:00, 13:00'` のように書きます (下の説明)。空ならオフ。 |
 
 ## 日の設定
 
@@ -377,14 +380,17 @@ Claude Code のログインには期限があります。期限が近づくと�
 - 枠の名前は、Claude Code が出したとおり (`Current session`、`Current week (all models)` など) で持ちます。
 - 最新の値は、`ok` が `true` の最後の行から取ってください。
 
-## 5 時間枠を決まった時刻に始める
+## 5 時間枠を始めておく
 
-5 時間枠は、前の枠が終わったあとの最初の利用で始まります。`warm_up_times` を設定すると、アプリが決めた時刻に最小限のプロンプトを送り、その時刻に枠を始めます。リセットの時刻が予想しやすくなります。例えば `'08:00, 13:00, 18:00, 23:00'` なら、朝 8 時に枠が始まり (リセットは 13:00)、以下同じです。時刻を設定しない限りオフです。
+5 時間枠は、前の枠が終わったあとの最初の利用で始まります。`warm_up_times` を設定すると、アプリは枠が止まっていれば最小限のプロンプトを送って枠を始め、枠を始めた状態を保ちます。そのうえで、枠の始まりを決めた時刻にそろえます。設定する時刻は、「この時刻には枠が始まっていてほしい」という目印です。時刻を設定しない限りオフです。
 
-- 5 時間枠がもう動いている間は送りません。送ってもリセットの時刻は変わらないためです。
+- 枠が止まっていたら始めます。ただし、今始めると次の目印の時刻にまだその枠が続いている (目印より 15 分以上あとに終わる) ときは、始めずに目印の時刻まで待ちます。
+- 例えば `'07:00, 12:00, 17:00, 22:00'` なら、7、12、17、22 時に枠が始まります。22 時に始めた枠が 3 時に終わったあとは、7 時まで待ちます。`'08:00'` だけなら、8 時から枠を続けて始め (8、13、18、23 時)、8 時をまたいでしまう枠は 8 時まで待ちます。目印が 7、12、17、22 時で、自分で使って始めた枠が 13 時に終わった場合は、13 時に始めると 17 時をまたぐので、17 時まで待ちます。
+- 最新の記録で枠が動いている間と、アプリが送ったプロンプトにモデルが答えてから 5 時間は送りません。モデルが答えなかったプロンプト (まだ制限に当たっていた、など) は始まりとはみなさず、30 分以上あけてから試し直します。
 - プロンプトは Haiku に送ります。Claude Code のシステムプロンプトを 1 行に置き換え、ツールもなくしています (「Reply with 'hi' only.」)。1 回で入力が約 5,700 トークン (大半は Claude Code が自分で足す文脈)、出力が 4 トークン、定価の換算で約 0.0013 ドルでした。
-- 時刻はマシンのタイムゾーンで解釈します。スリープ中に過ぎた時刻は起きたときに送りますが、まとめて過ぎた時刻は 1 回と数えます。アプリは次に送る予定の時刻を 1 つだけ持ち、送る前にそれを今より後へ進めて保存し、30 分以内に 2 回送ることはしません。機能をオンにしたときや時刻を変えたときに、すぐ送ることはありません。
-- 予定は `warm-up.json` に保存し、送るたびに動作の記録 (`warm_up`) に費用と一緒に残します。
+- 30 分以内に 2 回送ることはしません。送る前に、送ろうとしたことを保存するので、途中で落ちても二重には送りません。時刻はマシンのタイムゾーンで解釈します。
+- 同じアカウントを何台かのマシンで使うときは、オンにするのは 1 台だけにしてください。両方が同じ瞬間に送ることがあります。
+- 最後に試した時刻と始めた時刻は `warm-up.json` に保存します。送るたびに動作の記録 (`warm_up`) に費用と一緒に残し、判断が変わったときにもその判断を残します。
 
 ## エージェントから使う (MCP)
 

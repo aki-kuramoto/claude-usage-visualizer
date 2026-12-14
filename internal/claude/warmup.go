@@ -74,5 +74,15 @@ func WarmUp(ctx context.Context, path, dir string, env []string) (WarmUpResult, 
 	if res.IsError {
 		return r, fmt.Errorf("claude reported an error (subtype %q): %s", res.Subtype, truncate(res.Result, 300))
 	}
+	// Only an answer from the model starts the period. A prompt turned down
+	// (the limit still reached, say) may still come back without an error
+	// flag, but then nothing was generated.
+	var usage struct {
+		OutputTokens int `json:"output_tokens"`
+	}
+	json.Unmarshal(res.Usage, &usage)
+	if usage.OutputTokens < 1 {
+		return r, fmt.Errorf("the model did not answer (no output tokens): %s", truncate(res.Result, 300))
+	}
 	return r, nil
 }
