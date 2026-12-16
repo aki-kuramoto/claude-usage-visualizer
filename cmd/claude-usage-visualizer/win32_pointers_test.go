@@ -13,7 +13,7 @@ import (
 
 // wrappers are the functions that take pointers as uintptr arguments. Each
 // must be marked go:uintptrescapes (see call in win32_windows.go).
-var wrappers = map[string]bool{"call": true, "sendMessage": true, "postMessage": true}
+var wrappers = map[string]bool{"call": true, "sendMessage": true, "postMessage": true, "comCall": true}
 
 // pointerExceptions are the functions allowed to turn a pointer into a
 // uintptr outside a call's argument list, each with the reason it is safe.
@@ -67,7 +67,7 @@ func TestPointersPassedToWin32(t *testing.T) {
 					return true
 				}
 				if isPointerToUintptr(n) && !inWrapperArgs(n, stack) {
-					t.Errorf("%s: a pointer is turned into a uintptr outside the arguments of call, sendMessage, postMessage or LazyProc.Call", fset.Position(n.Pos()))
+					t.Errorf("%s: a pointer is turned into a uintptr outside the arguments of call, sendMessage, postMessage, comCall or LazyProc.Call", fset.Position(n.Pos()))
 				}
 				stack = append(stack, n)
 				return true

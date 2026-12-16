@@ -61,7 +61,10 @@ go run ./cmd/claude-usage-visualizer -headless
 - The menu bar inside the window (Usage, View, Settings) has Read Now, Compact View and Settings. On macOS, the same items are also in the menu bar at the top of the screen.
 - Two looks: Platinum (in the style of Mac OS 8, the default) and System 7. Choose in the settings.
 - On Windows, the app also has an icon in the notification area (the system tray). Its tooltip shows the same line as the compact view. Clicking it shows the window; its menu has Read Now, Settings and Quit. Closing the window leaves the app running there (see `close_action` below), and Quit in that menu ends it. Ctrl+R reads now, Ctrl+, opens the settings and Ctrl+W closes the window. The text is in Yu Gothic UI in Japanese and Segoe UI in English, drawn at each monitor's scale.
-- On Windows, when the app is started from another program that keeps what it starts in a job (some terminals, editors and agents do), it starts itself again as if from Explorer, and the first process ends. Otherwise it would be ended along with that program, when that closes or is updated. If this cannot be done, it runs on as it is; `logs/ops-*.jsonl` has a `relaunch` line either way. It does not do so with `-headless`, or with `CUV_HIDDEN` or `CUV_SNAPSHOT_DIR`.
+- When the app is started by another program instead of the usual way, it starts itself again the usual way, and the first process ends. Otherwise it could be ended along with that program, and it would run with that program's environment.
+  - On Windows, this is when it runs in a job of another program (some terminals, editors and agents keep what they start in one) and Explorer did not start it. It asks Explorer to start it, through the shell's automation interface, as if it had been double-clicked.
+  - On macOS, this is when the program inside the `.app` was run directly (not opened from the Finder, the Dock, a login item or `open`). It asks LaunchServices to open the app, as `open` does, without handing on its own environment, so that the new process has the environment of an app opened from the Finder.
+  - If this cannot be done, it runs on as it is; `logs/ops-*.jsonl` has a `relaunch` line either way. It does not do so with `-headless`, or with `CUV_HIDDEN` or `CUV_SNAPSHOT_DIR`.
 - The text in the window can be selected with the mouse and copied (on Windows, all but the lines of each bar). Ctrl+C (Cmd+C on macOS), or Copy in the Usage menu, copies the selection, or all of the contents when nothing is selected, laid out the way a Windows message box copies itself: the title, the text and the buttons between lines of dashes.
 
 ## How the usage is read
@@ -283,7 +286,10 @@ go run ./cmd/claude-usage-visualizer -headless
 - ウィンドウの中のメニュー (「使用量」「表示」「設定」) には、今すぐ取得、小さく表示、設定があります。macOS では、同じものが画面上部のメニューバーにもあります。
 - 見た目は、プラチナ (Mac OS 8 風、既定) と System 7 風の 2 つから設定で選べます。
 - Windows では、通知領域 (タスクトレイ) にもアイコンを出します。マウスを載せると、小さく表示と同じ 1 行が出ます。クリックするとウィンドウを出し、右クリックのメニューには今すぐ取得、設定、終了があります。ウィンドウを閉じてもアプリは通知領域で動き続け (下の `close_action`)、このメニューの終了で終わります。Ctrl+R で今すぐ取得、Ctrl+, で設定、Ctrl+W でウィンドウを閉じます。文字は日本語では Yu Gothic UI、英語では Segoe UI で、モニターごとの拡大率に合わせて描きます。
-- Windows では、起動したものをジョブにまとめるプログラム (一部のターミナル、エディター、エージェントなど) から起動されると、アプリはエクスプローラーから起動したのと同じ形で自分を起動し直し、最初のプロセスは終わります。そうしないと、そのプログラムが閉じたり更新されたりしたときに、一緒に終了させられるためです。起動し直せなければ、そのまま動き続けます。どちらの場合も `logs/ops-*.jsonl` に `relaunch` の行が残ります。`-headless` のときと、`CUV_HIDDEN` か `CUV_SNAPSHOT_DIR` を付けたときは、起動し直しません。
+- アプリが普段の形ではなく、ほかのプログラムから起動されたときは、普段の形で自分を起動し直し、最初のプロセスは終わります。そうしないと、そのプログラムと一緒に終了させられることがあり、そのプログラムの環境変数のまま動くことにもなるためです。
+  - Windows では、ほかのプログラムのジョブの中で動いていて (一部のターミナル、エディター、エージェントは、起動したものをジョブにまとめます)、エクスプローラーが起動したのではないときです。シェルの自動化のインターフェースを通して、ダブルクリックと同じようにエクスプローラーに起動を頼みます。
+  - macOS では、`.app` の中のプログラムが直接実行されたとき (Finder、Dock、ログイン項目、`open` から開かれたのではないとき) です。`open` と同じように、LaunchServices にアプリを開くよう頼みます。自分の環境変数は渡さないので、新しいプロセスの環境変数は Finder から開いたアプリと同じになります。
+  - 起動し直せなければ、そのまま動き続けます。どちらの場合も `logs/ops-*.jsonl` に `relaunch` の行が残ります。`-headless` のときと、`CUV_HIDDEN` か `CUV_SNAPSHOT_DIR` を付けたときは、起動し直しません。
 - ウィンドウの文字はマウスで選択してコピーできます (Windows では、各バーの行を除きます)。Ctrl+C (macOS では Cmd+C) か、使用量メニューのコピーで、選択した部分を、何も選択していなければ内容の全体をコピーします。全体のときは、Windows のメッセージボックスのコピーと同じく、タイトル、本文、ボタンを `-` の線で区切った形になります。
 
 ## 使用量の取り方

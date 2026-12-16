@@ -1,6 +1,9 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package main
 
-// leaveJob is for Windows, which has jobs (see relaunch_windows.go).
-func leaveJob() (uint32, error) { return 0, nil }
+import "github.com/aki-kuramoto/claude-usage-visualizer/internal/paths"
+
+// relaunch is for Windows and macOS (see relaunch_windows.go and
+// relaunch_darwin.go); elsewhere there is only the headless mode.
+func relaunch(paths.Paths, []string) (bool, error) { return false, nil }

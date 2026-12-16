@@ -22,7 +22,7 @@ type Kind string
 const (
 	KindAppStart       Kind = "app_start"
 	KindAppStop        Kind = "app_stop"
-	KindRelaunch       Kind = "relaunch" // started again outside the job it was started in (Windows)
+	KindRelaunch       Kind = "relaunch" // started again apart from what started it (Windows: its job; macOS: through LaunchServices)
 	KindSettingsLoaded Kind = "settings_loaded"
 	KindSettingsSaved  Kind = "settings_saved"
 	KindClaudeFound    Kind = "claude_found"

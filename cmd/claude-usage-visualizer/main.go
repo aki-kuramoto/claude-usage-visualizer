@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/oplog"
@@ -33,6 +34,7 @@ func main() {
 	}
 	headless := flag.Bool("headless", false, "read and record usage without a window")
 	base := flag.String("base", "", "directory for settings and records (default <home>/.app-data/claude-usage-visualizer)")
+	relaunched := flag.Bool("relaunched", false, "(set by the program itself) this copy was started again outside what first started it")
 	flag.Parse()
 	if *headless {
 		attachConsole()
@@ -40,7 +42,10 @@ func main() {
 
 	p, err := paths.Default()
 	if *base != "" {
-		p, err = paths.Paths{Base: *base}, nil
+		// Absolute, so that a copy started again elsewhere finds it.
+		var abs string
+		abs, err = filepath.Abs(*base)
+		p = paths.Paths{Base: abs}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "claude-usage-visualizer:", err)
@@ -51,20 +56,27 @@ func main() {
 	// no window to look at. The window has no standard error to look at,
 	// so it is kept in a file instead.
 	var echo io.Writer
-	var relaunched uint32
+	var handedOver bool
 	var relaunchErr error
 	if *headless {
 		echo = os.Stderr
-	} else if relaunched, relaunchErr = leaveJob(); relaunched == 0 {
-		keepStderr(p.Logs())
+	} else {
+		if !*relaunched {
+			// The new copy gets the same directory, and the mark that
+			// keeps it from starting yet another.
+			handedOver, relaunchErr = relaunch(p, []string{"-relaunched", "-base", p.Base})
+		}
+		if !handedOver {
+			keepStderr(p.Logs())
+		}
 	}
 	log := oplog.New(p.Logs(), echo, os.Stderr)
-	if relaunched != 0 {
-		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "pid": relaunched})
+	if handedOver {
+		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "started_again": true})
 		return
 	}
 	if relaunchErr != nil {
-		// Run on here: the only harm is ending with what started it.
+		// Run on here: the only harm is being bound to what started it.
 		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "error": relaunchErr.Error()})
 	}
 
