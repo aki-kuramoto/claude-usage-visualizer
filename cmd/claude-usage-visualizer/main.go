@@ -51,12 +51,22 @@ func main() {
 	// no window to look at. The window has no standard error to look at,
 	// so it is kept in a file instead.
 	var echo io.Writer
+	var relaunched uint32
+	var relaunchErr error
 	if *headless {
 		echo = os.Stderr
-	} else {
+	} else if relaunched, relaunchErr = leaveJob(); relaunched == 0 {
 		keepStderr(p.Logs())
 	}
 	log := oplog.New(p.Logs(), echo, os.Stderr)
+	if relaunched != 0 {
+		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "pid": relaunched})
+		return
+	}
+	if relaunchErr != nil {
+		// Run on here: the only harm is ending with what started it.
+		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "error": relaunchErr.Error()})
+	}
 
 	s, err := settings.Load(p.Settings())
 	if err != nil {

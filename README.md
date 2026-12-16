@@ -61,6 +61,7 @@ go run ./cmd/claude-usage-visualizer -headless
 - The menu bar inside the window (Usage, View, Settings) has Read Now, Compact View and Settings. On macOS, the same items are also in the menu bar at the top of the screen.
 - Two looks: Platinum (in the style of Mac OS 8, the default) and System 7. Choose in the settings.
 - On Windows, the app also has an icon in the notification area (the system tray). Its tooltip shows the same line as the compact view. Clicking it shows the window; its menu has Read Now, Settings and Quit. Closing the window leaves the app running there (see `close_action` below), and Quit in that menu ends it. Ctrl+R reads now, Ctrl+, opens the settings and Ctrl+W closes the window. The text is in Yu Gothic UI in Japanese and Segoe UI in English, drawn at each monitor's scale.
+- On Windows, when the app is started from another program that keeps what it starts in a job (some terminals, editors and agents do), it starts itself again as if from Explorer, and the first process ends. Otherwise it would be ended along with that program, when that closes or is updated. If this cannot be done, it runs on as it is; `logs/ops-*.jsonl` has a `relaunch` line either way. It does not do so with `-headless`, or with `CUV_HIDDEN` or `CUV_SNAPSHOT_DIR`.
 - The text in the window can be selected with the mouse and copied (on Windows, all but the lines of each bar). Ctrl+C (Cmd+C on macOS), or Copy in the Usage menu, copies the selection, or all of the contents when nothing is selected, laid out the way a Windows message box copies itself: the title, the text and the buttons between lines of dashes.
 
 ## How the usage is read
@@ -83,7 +84,7 @@ Under your home directory (`$HOME` on macOS and Linux, `%USERPROFILE%` on Window
 | `days.setay` | The days (see "Days" below). |
 | `logs/usage-YYYY-MM-DD.jsonl` | The usage record, one line per reading. |
 | `logs/ops-YYYY-MM-DD.jsonl` | The operation log: what the app did and what happened. |
-| `logs/stderr.log` | The window app's standard error, with one line per start. If the app ever quits on its own, the reason is written here. Started afresh once it passes 1 MB. |
+| `logs/stderr.log` | The window app's standard error, with one line per start. If the app ever crashes, the reason is written here; if it was ended from outside, nothing is. Started afresh once it passes 1 MB. |
 | `work/` | The working directory where the app runs `claude`. It holds only what the app puts there: `claude`'s debug log (`claude-debug.log`, started afresh with each `claude`) and the small scripts for logging in and trusting the folder. |
 | `window.json` | Windows only: where the window was, to open it there again. |
 
@@ -282,6 +283,7 @@ go run ./cmd/claude-usage-visualizer -headless
 - ウィンドウの中のメニュー (「使用量」「表示」「設定」) には、今すぐ取得、小さく表示、設定があります。macOS では、同じものが画面上部のメニューバーにもあります。
 - 見た目は、プラチナ (Mac OS 8 風、既定) と System 7 風の 2 つから設定で選べます。
 - Windows では、通知領域 (タスクトレイ) にもアイコンを出します。マウスを載せると、小さく表示と同じ 1 行が出ます。クリックするとウィンドウを出し、右クリックのメニューには今すぐ取得、設定、終了があります。ウィンドウを閉じてもアプリは通知領域で動き続け (下の `close_action`)、このメニューの終了で終わります。Ctrl+R で今すぐ取得、Ctrl+, で設定、Ctrl+W でウィンドウを閉じます。文字は日本語では Yu Gothic UI、英語では Segoe UI で、モニターごとの拡大率に合わせて描きます。
+- Windows では、起動したものをジョブにまとめるプログラム (一部のターミナル、エディター、エージェントなど) から起動されると、アプリはエクスプローラーから起動したのと同じ形で自分を起動し直し、最初のプロセスは終わります。そうしないと、そのプログラムが閉じたり更新されたりしたときに、一緒に終了させられるためです。起動し直せなければ、そのまま動き続けます。どちらの場合も `logs/ops-*.jsonl` に `relaunch` の行が残ります。`-headless` のときと、`CUV_HIDDEN` か `CUV_SNAPSHOT_DIR` を付けたときは、起動し直しません。
 - ウィンドウの文字はマウスで選択してコピーできます (Windows では、各バーの行を除きます)。Ctrl+C (macOS では Cmd+C) か、使用量メニューのコピーで、選択した部分を、何も選択していなければ内容の全体をコピーします。全体のときは、Windows のメッセージボックスのコピーと同じく、タイトル、本文、ボタンを `-` の線で区切った形になります。
 
 ## 使用量の取り方
@@ -304,7 +306,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `days.setay` | 日の設定 (下の「日の設定」)。 |
 | `logs/usage-YYYY-MM-DD.jsonl` | 使用量の記録。1 回の取得が 1 行です。 |
 | `logs/ops-YYYY-MM-DD.jsonl` | 動作の記録。アプリが何をし、何が起きたか。 |
-| `logs/stderr.log` | ウィンドウ版アプリの標準エラー出力。起動ごとに 1 行入ります。アプリがひとりでに終了したときは、その原因がここに書かれます。1 MB を超えたら、次の起動で空にしてから書きます。 |
+| `logs/stderr.log` | ウィンドウ版アプリの標準エラー出力。起動ごとに 1 行入ります。アプリがクラッシュしたときは、その原因がここに書かれます。外から終了させられたときは、何も残りません。1 MB を超えたら、次の起動で空にしてから書きます。 |
 | `work/` | アプリが `claude` を動かす作業フォルダー。中にあるのは、アプリが置くものだけです: `claude` のデバッグの記録 (`claude-debug.log`、`claude` を起動するたびに作り直します) と、ログインやフォルダーの信頼のための小さなスクリプト。 |
 | `window.json` | Windows のみ。ウィンドウの位置。次に開くときにその位置に出します。 |
 
