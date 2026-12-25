@@ -5,10 +5,7 @@ package main
 // The icon in the notification area, its menu and its notifications, and the
 // question asked when the window is closed.
 
-import (
-	"runtime"
-	"unsafe"
-)
+import "unsafe"
 
 const trayID = 1
 
@@ -148,33 +145,19 @@ const (
 )
 
 const (
-	tdfAllowDialogCancellation  = 0x0008
-	tdfPositionRelativeToWindow = 0x1000
-	tdWarningIcon               = 0xFFFF // MAKEINTRESOURCE(-1)
-	tdInformationIcon           = 0xFFFD // MAKEINTRESOURCE(-3)
-	idQuit                      = 1001
-	idJustClose                 = 1002
+	idQuit      = 1001
+	idJustClose = 1002
 )
 
 // askClose asks whether to quit or only close the window, with the buttons
 // the macOS window's sheet has.
 func (g *gui) askClose() closeChoice {
-	title := utf16Ptr(g.T("close_alert_title"))
-	message := utf16Ptr(g.T("close_alert_message") + "\n" + g.T("tray_hint"))
-	caption := utf16Ptr(g.T("window_title"))
-	quit := utf16Ptr(g.T("close_alert_quit"))
-	justClose := utf16Ptr(g.T("close_alert_close"))
-	cancel := utf16Ptr(g.T("close_alert_cancel"))
-	// A note at the foot: the question can be turned off in the settings.
-	footer := utf16Ptr(g.T("close_alert_setting"))
-
-	if procTaskDialogIndirect.Find() != nil {
-		// Without version 6 of the common controls (a build without the
-		// manifest): Yes, No and Cancel stand for the three.
+	if !hasTaskDialog() {
+		// Yes, No and Cancel stand for the three.
 		r := call(procMessageBoxW, uintptr(g.hwnd),
 			uintptr(unsafe.Pointer(utf16Ptr(g.T("close_alert_title")+"\n\n"+g.T("close_alert_message")+"\n"+g.T("close_alert_setting")+"\n\n"+
 				g.T("close_alert_quit")+" / "+g.T("close_alert_close")+" / "+g.T("close_alert_cancel")))),
-			uintptr(unsafe.Pointer(caption)), 0x23) // MB_YESNOCANCEL | MB_ICONQUESTION
+			uintptr(unsafe.Pointer(utf16Ptr(g.T("window_title")))), 0x23) // MB_YESNOCANCEL | MB_ICONQUESTION
 		switch r {
 		case 6: // IDYES
 			return closeChoiceQuit
@@ -183,70 +166,15 @@ func (g *gui) askClose() closeChoice {
 		}
 		return closeChoiceCancel
 	}
-
-	// TASKDIALOGCONFIG and TASKDIALOG_BUTTON are packed to one byte, so
-	// they are written field by field.
-	var buttons taskDialogBytes
-	for _, b := range []struct {
-		id   int32
-		text *uint16
-	}{{idQuit, quit}, {idJustClose, justClose}, {IDCANCEL, cancel}} {
-		buttons.u32(uint32(b.id))
-		buttons.ptr(uintptr(unsafe.Pointer(b.text)))
-	}
-	var c taskDialogBytes
-	c.u32(0) // cbSize, filled in below
-	c.ptr(uintptr(g.hwnd))
-	c.ptr(0) // hInstance
-	c.u32(tdfAllowDialogCancellation | tdfPositionRelativeToWindow)
-	c.u32(0) // dwCommonButtons
-	c.ptr(uintptr(unsafe.Pointer(caption)))
-	c.ptr(tdWarningIcon)
-	c.ptr(uintptr(unsafe.Pointer(title)))
-	c.ptr(uintptr(unsafe.Pointer(message)))
-	c.u32(3) // cButtons
-	c.ptr(uintptr(unsafe.Pointer(&buttons.b[0])))
-	c.u32(idQuit)                          // nDefaultButton
-	c.u32(0)                               // cRadioButtons
-	c.ptr(0)                               // pRadioButtons
-	c.u32(0)                               // nDefaultRadioButton
-	c.ptr(0)                               // pszVerificationText
-	c.ptr(0)                               // pszExpandedInformation
-	c.ptr(0)                               // pszExpandedControlText
-	c.ptr(0)                               // pszCollapsedControlText
-	c.ptr(tdInformationIcon)               // hFooterIcon
-	c.ptr(uintptr(unsafe.Pointer(footer))) // pszFooter
-	c.ptr(0)                               // pfCallback
-	c.ptr(0)                               // lpCallbackData
-	c.u32(0)                               // cxWidth
-	size := uint32(len(c.b))
-	c.b[0], c.b[1], c.b[2], c.b[3] = byte(size), byte(size>>8), byte(size>>16), byte(size>>24)
-
-	var pressed int32
-	hr := call(procTaskDialogIndirect, uintptr(unsafe.Pointer(&c.b[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
-	runtime.KeepAlive(buttons)
-	runtime.KeepAlive([]*uint16{title, message, caption, quit, justClose, cancel, footer})
-	if hr != 0 {
-		return closeChoiceCancel
-	}
-	switch pressed {
+	// The note at the foot: the question can be turned off in the settings.
+	switch taskDialog(g.hwnd, g.T("window_title"), g.T("close_alert_title"),
+		g.T("close_alert_message")+"\n"+g.T("tray_hint"), g.T("close_alert_setting"), []dialogButton{
+			{idQuit, g.T("close_alert_quit")}, {idJustClose, g.T("close_alert_close")}, {IDCANCEL, g.T("close_alert_cancel")},
+		}, idQuit) {
 	case idQuit:
 		return closeChoiceQuit
 	case idJustClose:
 		return closeChoiceClose
 	}
 	return closeChoiceCancel
-}
-
-// taskDialogBytes builds a structure packed to one byte.
-type taskDialogBytes struct{ b []byte }
-
-func (t *taskDialogBytes) u32(v uint32) {
-	t.b = append(t.b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
-}
-
-func (t *taskDialogBytes) ptr(v uintptr) {
-	for i := 0; i < int(unsafe.Sizeof(v)); i++ {
-		t.b = append(t.b, byte(v>>(8*i)))
-	}
 }

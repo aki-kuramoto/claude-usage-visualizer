@@ -64,6 +64,7 @@ var (
 	procGetWindowTextLengthW          = user32.NewProc("GetWindowTextLengthW")
 	procSetFocus                      = user32.NewProc("SetFocus")
 	procSetTimer                      = user32.NewProc("SetTimer")
+	procKillTimer                     = user32.NewProc("KillTimer")
 	procRegisterWindowMessageW        = user32.NewProc("RegisterWindowMessageW")
 	procCreateIconIndirect            = user32.NewProc("CreateIconIndirect")
 	procDestroyIcon                   = user32.NewProc("DestroyIcon")
@@ -113,6 +114,7 @@ var (
 const (
 	WM_CREATE           = 0x0001
 	WM_DESTROY          = 0x0002
+	WM_MOVE             = 0x0003
 	WM_SIZE             = 0x0005
 	WM_ACTIVATE         = 0x0006
 	WM_SETFOCUS         = 0x0007
@@ -196,6 +198,8 @@ const (
 	WS_BORDER           = 0x00800000
 	WS_SYSMENU          = 0x00080000
 	WS_MINIMIZEBOX      = 0x00020000
+	WS_MAXIMIZEBOX      = 0x00010000
+	WS_THICKFRAME       = 0x00040000
 	WS_TABSTOP          = 0x00010000
 	WS_GROUP            = 0x00020000
 	WS_VSCROLL          = 0x00200000

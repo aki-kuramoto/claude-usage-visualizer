@@ -41,6 +41,14 @@ func install(root, dir string) error {
 		return err
 	}
 	fmt.Println("==> installed", dest)
+	// Everything else works without the loader, so its absence is no failure.
+	goarch, err := goEnv("GOARCH")
+	if err == nil {
+		err = installLoader(dir, goarch)
+	}
+	if err != nil {
+		fmt.Printf("%s could not be installed, so the app will not have the button for resetting the limits: %v\nRun this again to retry.\n", loaderName, err)
+	}
 	if wasRunning {
 		fmt.Println("The copy that is running is still the old one; quit it from the notification area and start the new one.")
 	} else {

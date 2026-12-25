@@ -22,4 +22,4 @@ var resetPageScript string
 func goResetScript() *C.char { return C.CString(resetPageScript) }
 
 //export goNoteReset
-func goNoteReset(what *C.char) { controller.NoteReset(C.GoString(what)) }
+func goNoteReset(what *C.char) { controller.NoteReset(C.GoString(what), nil) }

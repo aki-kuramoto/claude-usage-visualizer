@@ -53,6 +53,8 @@ const (
 	cmdShow     = 104
 	cmdQuit     = 105
 	cmdCopy     = 106
+	cmdReset    = 107
+	cmdResetWeb = 108
 	cmdButton   = 200 // + the index of a button in the contents
 )
 
@@ -118,6 +120,7 @@ type gui struct {
 	windowIconBig     windows.Handle
 
 	settings *settingsWindow
+	reset    *resetPage // the window with claude.ai's usage page
 
 	hidden       bool   // CUV_HIDDEN: never show a window or a tray icon
 	snapshotDir  string // CUV_SNAPSHOT_DIR: write PNGs of the drawing
@@ -163,6 +166,7 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 		g.ctrl.SetPreferredLanguages(langs)
 	}
 	g.state = g.ctrl.State()
+	g.reset = g.newReset()
 
 	if err := g.createWindow(); err != nil {
 		return err
@@ -172,6 +176,7 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 		g.addTray()
 		g.show()
 	}
+	g.startReset()
 
 	var ctx context.Context
 	ctx, g.stopRun = context.WithCancel(context.Background())
@@ -395,8 +400,11 @@ func mainProc(hwnd windows.HWND, msg uint32, w, l uintptr) uintptr {
 	case WM_TIMER:
 		// The time markers and the time left move on even when nothing
 		// new has been read, so draw again now and then.
-		if w == timerRedraw && g.visible() {
-			g.render()
+		if w == timerRedraw {
+			if g.visible() {
+				g.render()
+			}
+			g.reset.checkIfDue()
 		}
 		return 0
 	case WM_DPICHANGED:
@@ -536,6 +544,16 @@ func (g *gui) buildMenu(which int) uintptr {
 	switch which {
 	case menuUsage:
 		add(MF_STRING, cmdFetch, g.menuItem("menu_fetch_now", "Ctrl+R"))
+		if !g.reset.unavailable {
+			add(MF_SEPARATOR, 0, "")
+			flags := uintptr(MF_STRING)
+			if g.reset.busy() || g.reset.checking() {
+				flags |= MF_GRAYED
+			}
+			add(flags, cmdReset, g.reset.button())
+			add(MF_STRING, cmdResetWeb, g.T("menu_reset_page"))
+			add(MF_SEPARATOR, 0, "")
+		}
 		add(MF_STRING, cmdCopy, g.menuItem("menu_copy", "Ctrl+C"))
 	case menuView:
 		flags := uintptr(MF_STRING)
@@ -587,6 +605,10 @@ func (g *gui) command(id int) {
 		g.quit()
 	case cmdCopy:
 		g.copy()
+	case cmdReset:
+		g.reset.press()
+	case cmdResetWeb:
+		g.reset.open()
 	default:
 		if i := id - cmdButton; i >= 0 && i < len(g.buttonActs) {
 			g.act(g.buttonActs[i])
@@ -604,7 +626,40 @@ func (g *gui) act(a action) {
 		g.openTrust()
 	case actionRecheck:
 		g.ctrl.CheckExpiryNow("manual")
+	case actionReset:
+		g.reset.press()
 	}
+}
+
+// newReset connects the window with claude.ai's usage page to this one.
+func (g *gui) newReset() *resetPage {
+	r := newResetPage(g.paths.Base)
+	r.hidden = g.hidden
+	r.text = g.T
+	r.onChange = g.render
+	r.sees = func() bool {
+		return !g.compact && (g.hidden || (g.visible() && call(procIsIconic, uintptr(g.hwnd)) == 0))
+	}
+	r.note = g.ctrl.NoteReset
+	r.fetch = func() { g.ctrl.FetchNow("manual") }
+	r.font = func(s scale) windows.Handle { return g.fonts.get(s, 13, true) }
+	r.icons = func() (windows.Handle, windows.Handle) { return g.windowIconSmall, g.windowIconBig }
+	r.findOut()
+	return r
+}
+
+// startReset looks for a reset for the first time.
+func (g *gui) startReset() {
+	// For development, with another page only: act as if a button had been
+	// pressed (see README).
+	if answer := os.Getenv("CUV_RESET_ANSWER"); answer != "" && os.Getenv("CUV_RESET_URL") != "" {
+		if answer == "check" {
+			g.reset.check()
+		} else {
+			g.reset.start()
+		}
+	}
+	g.reset.checkIfDue()
 }
 
 // --- showing, closing and quitting -----------------------------------------------
@@ -675,6 +730,9 @@ func (g *gui) shutdown() {
 	g.quitting = true
 	g.savePosition()
 	g.removeTray()
+	if g.reset != nil {
+		g.reset.destroy()
+	}
 	if g.stopRun != nil {
 		g.stopRun()
 		select {
@@ -818,7 +876,7 @@ func (g *gui) layOut() layout {
 
 // viewItems lists the full view's contents as of now.
 func (g *gui) viewItems() []viewItem {
-	return buildView(g.state, viewEnv{
+	env := viewEnv{
 		Now: time.Now(),
 		DaysElapse: func(reset time.Time, window time.Duration) (float64, bool) {
 			return g.ctrl.DaysElapsed(reset, window, time.Now())
@@ -827,7 +885,12 @@ func (g *gui) viewItems() []viewItem {
 			return g.ctrl.DaysAhead(reset, window, time.Now())
 		},
 		DaysError: g.ctrl.DaysError(),
-	})
+		ResetNote: g.reset.line(g.state.DateLocale),
+	}
+	if g.reset.showsButton() {
+		env.ResetButton = g.reset.button()
+	}
+	return buildView(g.state, env)
 }
 
 func (g *gui) buttonFontFor(s scale) windows.Handle {
@@ -879,6 +942,7 @@ func (g *gui) placeButtons() {
 			show = SW_HIDE
 		}
 		call(procShowWindow, uintptr(b), show)
+		call(procEnableWindow, uintptr(b), boolArg(g.buttonActs[i] != actionReset || !g.reset.busy()))
 	}
 	// The brush for the buttons' corners.
 	if c, ok := colorOf(g.state.Theme.Content); ok {

@@ -13,7 +13,7 @@ import (
 
 // wrappers are the functions that take pointers as uintptr arguments. Each
 // must be marked go:uintptrescapes (see call in win32_windows.go).
-var wrappers = map[string]bool{"call": true, "sendMessage": true, "postMessage": true, "comCall": true}
+var wrappers = map[string]bool{"call": true, "sendMessage": true, "postMessage": true, "comCall": true, "procCall": true}
 
 // pointerExceptions are the functions allowed to turn a pointer into a
 // uintptr outside a call's argument list, each with the reason it is safe.
@@ -21,7 +21,10 @@ var pointerExceptions = map[string]string{
 	// TASKDIALOGCONFIG is built byte by byte, pointers included; the
 	// function keeps every one of them alive with runtime.KeepAlive until
 	// TaskDialogIndirect returns, and all of them are on the heap.
-	"tray_windows.go:askClose": "kept alive by runtime.KeepAlive",
+	"dialog_windows.go:taskDialog": "kept alive by runtime.KeepAlive",
+	// A handler is on the heap, and in comHandlers as long as WebView2 may
+	// use its address.
+	"webview2_windows.go:address": "kept alive by comHandlers",
 	// lParam already is a pointer from Windows, to memory Go does not own.
 	"win32_windows.go:rectAt": "not Go's memory",
 }

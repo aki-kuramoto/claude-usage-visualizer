@@ -90,6 +90,7 @@ Under your home directory (`$HOME` on macOS and Linux, `%USERPROFILE%` on Window
 | `logs/stderr.log` | The window app's standard error, with one line per start. If the app ever crashes, the reason is written here; if it was ended from outside, nothing is. Started afresh once it passes 1 MB. |
 | `work/` | The working directory where the app runs `claude`. It holds only what the app puts there: `claude`'s debug log (`claude-debug.log`, started afresh with each `claude`) and the small scripts for logging in and trusting the folder. |
 | `window.json` | Windows only: where the window was, to open it there again. |
+| `webview2/` | Windows only: what the web view for claude.ai's usage page keeps, the login among it. Made when you first open the page in the app; delete it while the app is not running to log out there. |
 
 The log files are split by UTC date. The app never deletes them.
 
@@ -175,7 +176,7 @@ The five-hour limit's period begins with the first use after the previous one ha
 - If you use the same account on several machines, turn this on on one of them only: otherwise they may each send a prompt at the same moment.
 - The last attempt and start are kept in `warm-up.json`; the operation log records each prompt (`warm_up`) with what it cost, and each change of decision.
 
-## Resetting the limits (macOS)
+## Resetting the limits (macOS and Windows)
 
 claude.ai sometimes offers a reset of your limits. The window tells whether you have one, and has a button to use it, which presses the button on claude.ai's usage page for you.
 
@@ -186,7 +187,8 @@ claude.ai sometimes offers a reset of your limits. The window tells whether you 
 - The page is not a published interface. When it has changed and the app can't tell which button to press, it presses nothing, and leaves the page open for you to press it. Don't leave it to the last minute before a reset expires.
 - Some ways of logging in may not work in the window: Google, for one, has announced that it does not allow its login in web views inside apps. Try another way that the site offers, such as an email.
 - Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) restrict accessing its services through automated means. Whether this button is fine under the terms that apply to you is for you to judge.
-- The operation log records each step (`reset`). The Windows window does not have the button yet.
+- On Windows, the page is shown by WebView2, which comes with Windows 11 and is on most Windows 10 machines. The app also needs Microsoft's `WebView2Loader.dll` next to its executable. It is not in this repository: `go run ./tools/local-install` downloads a fixed version of Microsoft's package from NuGet, checks its hash, and puts the DLL there. Without the DLL or WebView2 (as after `go build` alone, or an installation without a network), the app works without this button, and the operation log says why. The login is kept in `webview2/`.
+- The operation log records each step (`reset`).
 
 ## For agents (MCP)
 
@@ -229,7 +231,7 @@ go test ./...
 - `-base <dir>` keeps the settings and records in another directory, apart from the ones you use.
 - With the environment variable `CUV_SNAPSHOT_DIR=<dir>`, the app writes PNGs of its windows as it draws them, in both the front and the background look. With `CUV_HIDDEN=1` as well, it shows no window, never comes to the front and has no Dock icon (on Windows, no icon in the notification area), so the drawing can be checked without disturbing your screen. On Windows, the drop-down lists of the settings window come out empty in these PNGs; on the screen they are filled.
 - `CUV_WINDOW_AT=x,y` puts the window's top-left corner there when it is first shown (on macOS in the coordinates of System Events: from the top left of the main screen, y growing downwards; on Windows in pixels of the virtual screen).
-- `CUV_RESET_URL=<url>` makes "Reset the Limits…" work on another page than claude.ai's, such as a fake one on localhost. With `CUV_RESET_ANSWER=use` (or `cancel`) as well, the app presses the button at the start and gives that answer itself, so the whole way can be checked with `CUV_HIDDEN`. With `CUV_RESET_ANSWER=check` it acts as if the button for logging in was pressed. The answer is ignored without `CUV_RESET_URL`.
+- `CUV_RESET_URL=<url>` makes "Reset the Limits…" work on another page than claude.ai's, such as a fake one on localhost. With `CUV_RESET_ANSWER=use` (or `cancel`) as well, the app presses the button at the start and gives that answer itself, so the whole way can be checked with `CUV_HIDDEN`. With `CUV_RESET_ANSWER=check` it acts as if the button for logging in was pressed. The answer is ignored without `CUV_RESET_URL`. On Windows, what such a page keeps goes to `webview2-test/` instead, and `go test` goes the whole way with a fake page when WebView2 and the installed DLL are there (`CUV_TEST_WEBVIEW2=<dir>` names another directory with the DLL).
 - `go run ./tools/genicon` draws the icon again. It is a usage gauge with a troubled face `>_<` made of terminal prompt characters; it does not use Anthropic's logo or characters. It also writes `cmd/claude-usage-visualizer/rsrc_windows_*.syso`, the Windows icon and manifest that `go build` links in. `AppIcon.icns` needs `iconutil`, which only macOS has; on other systems it is left as it is.
 - On Windows, `go run ./cmd/claude-usage-visualizer` also opens a console window next to the app; the installer builds with `-ldflags=-H=windowsgui`, which does not. Only one copy runs for each data directory (`-base`); starting another shows the window of the one running.
 
@@ -329,6 +331,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `logs/stderr.log` | ウィンドウ版アプリの標準エラー出力。起動ごとに 1 行入ります。アプリがクラッシュしたときは、その原因がここに書かれます。外から終了させられたときは、何も残りません。1 MB を超えたら、次の起動で空にしてから書きます。 |
 | `work/` | アプリが `claude` を動かす作業フォルダー。中にあるのは、アプリが置くものだけです: `claude` のデバッグの記録 (`claude-debug.log`、`claude` を起動するたびに作り直します) と、ログインやフォルダーの信頼のための小さなスクリプト。 |
 | `window.json` | Windows のみ。ウィンドウの位置。次に開くときにその位置に出します。 |
+| `webview2/` | Windows のみ。claude.ai の使用量ページを表示する Web ビューの保存データで、ログインも含みます。アプリの中で初めてページを開いたときに作ります。アプリを終了してから消すと、そこでのログインがなくなります。 |
 
 記録のファイルは UTC の日付で分かれます。アプリが消すことはありません。
 
@@ -414,7 +417,7 @@ Claude Code のログインには期限があります。期限が近づくと�
 - 同じアカウントを何台かのマシンで使うときは、オンにするのは 1 台だけにしてください。両方が同じ瞬間に送ることがあります。
 - 最後に試した時刻と始めた時刻は `warm-up.json` に保存します。送るたびに動作の記録 (`warm_up`) に費用と一緒に残し、判断が変わったときにもその判断を残します。
 
-## 上限のリセット (macOS)
+## 上限のリセット (macOS と Windows)
 
 claude.ai では、上限のリセットを使えることがあります。ウィンドウに、使えるリセットがあるかどうかを表示し、あるときは、それを使うボタンを出します。このボタンは、claude.ai の使用量ページのボタンを代わりに押します。
 
@@ -425,7 +428,8 @@ claude.ai では、上限のリセットを使えることがあります。ウ�
 - このページは公開されたインターフェースではありません。ページが変わって、どのボタンを押せばよいかわからないときは、何も押さずにページを開いたままにするので、自分で押してください。リセットの期限の直前まで待たないことをおすすめします。
 - ログインの方法によっては、このウィンドウで使えないことがあります。たとえば Google は、アプリの中の Web ビューでのログインを認めないと発表しています。そのときは、メールアドレスなど、サイトにあるほかの方法を試してください。
 - Anthropic の[個人向けの利用規約](https://www.anthropic.com/legal/consumer-terms)は、自動化された手段でのサービスの利用を制限しています。自分に適用される規約のもとで、このボタンを使ってよいかは、自分で判断してください。
-- 各段階を操作ログに記録します (`reset`)。Windows のウィンドウには、まだこのボタンがありません。
+- Windows では、ページの表示に WebView2 を使います。WebView2 は Windows 11 には標準で入っていて、Windows 10 でも多くのマシンに入っています。ほかに、Microsoft の `WebView2Loader.dll` が実行ファイルの隣に必要です。これはこのリポジトリには入れていません。`go run ./tools/local-install` が、Microsoft のパッケージの決まった版を NuGet からダウンロードし、ハッシュを確かめてから置きます。DLL か WebView2 がないとき (`go build` だけでビルドしたときや、ネットワークなしでインストールしたときなど) は、このボタンなしで動き、理由を操作ログに残します。ログインは `webview2/` に保存します。
+- 各段階を操作ログに記録します (`reset`)。
 
 ## エージェントから使う (MCP)
 
@@ -468,7 +472,7 @@ go test ./...
 - `-base <ディレクトリ>` を付けると、設定と記録を普段のものとは別の場所に置きます。
 - 環境変数 `CUV_SNAPSHOT_DIR=<ディレクトリ>` を付けると、アプリは描くたびにウィンドウを PNG で書き出します (前面と後ろの両方の見た目)。`CUV_HIDDEN=1` も付けると、ウィンドウを画面に出さず、前面にも出ず、Dock にもアイコンを出さない (Windows では通知領域にも出さない) ので、画面を乱さずに描画を確かめられます。Windows では、設定画面のドロップダウンが PNG では空になりますが、画面では入っています。
 - `CUV_WINDOW_AT=x,y` で、最初にウィンドウを出す位置 (左上の角) を指定できます。macOS では座標は System Events と同じで、メインの画面の左上が原点、下向きが正です。Windows では仮想画面のピクセルです。
-- `CUV_RESET_URL=<url>` を付けると、「上限をリセット…」が claude.ai ではなく、localhost の偽のページなど、別のページを相手に動きます。`CUV_RESET_ANSWER=use` (または `cancel`) も付けると、起動時にボタンを押し、確認にもその答えを自分で返すので、`CUV_HIDDEN` のままで通しで確かめられます。`CUV_RESET_ANSWER=check` なら、ログインして確認するボタンを押したときと同じ動きをします。`CUV_RESET_URL` がなければ、この答えは無視します。
+- `CUV_RESET_URL=<url>` を付けると、「上限をリセット…」が claude.ai ではなく、localhost の偽のページなど、別のページを相手に動きます。`CUV_RESET_ANSWER=use` (または `cancel`) も付けると、起動時にボタンを押し、確認にもその答えを自分で返すので、`CUV_HIDDEN` のままで通しで確かめられます。`CUV_RESET_ANSWER=check` なら、ログインして確認するボタンを押したときと同じ動きをします。`CUV_RESET_URL` がなければ、この答えは無視します。Windows では、そのページの保存データは `webview2-test/` に分けて置きます。また、WebView2 とインストール済みの DLL があれば、`go test` が偽のページで通しで確かめます (`CUV_TEST_WEBVIEW2=<ディレクトリ>` で、DLL のある別の場所を指定できます)。
 - `go run ./tools/genicon` でアイコンを描き直せます。使用量のゲージと、ターミナルのプロンプトの文字で描いた困った顔 `>_<` で、Anthropic のロゴやキャラクターは使っていません。Windows の exe に入れるアイコンと manifest (`cmd/claude-usage-visualizer/rsrc_windows_*.syso`、`go build` が自動で取り込みます) もここで書き出します。`AppIcon.icns` には macOS にしかない `iconutil` が要るので、ほかの OS ではそのままにします。
 - Windows で `go run ./cmd/claude-usage-visualizer` とすると、アプリの横にコンソールのウィンドウも開きます。インストーラーは `-ldflags=-H=windowsgui` でビルドするので開きません。データのディレクトリ (`-base`) ごとに 1 つしか動かず、もう 1 つ起動すると、動いている方のウィンドウを出します。
 

@@ -88,8 +88,7 @@ type viewEnv struct {
 	DaysAhead  func(reset time.Time, window time.Duration) (float64, bool)
 	DaysError  string
 	// ResetNote and ResetButton are what the window says about a reset of the
-	// limits on claude.ai, and its button for it. Either may be empty (only
-	// the macOS window has them).
+	// limits on claude.ai, and its button for it. Either may be empty.
 	ResetNote   string
 	ResetButton string
 }
@@ -254,7 +253,7 @@ func buildView(st app.State, env viewEnv) []viewItem {
 		add(viewItem{Limit: lv, After: 14})
 	}
 	if env.ResetNote != "" {
-		add(viewItem{Text: env.ResetNote})
+		add(viewItem{Text: env.ResetNote, Size: 12, Tone: toneSecondary})
 	}
 	if env.ResetButton != "" {
 		add(viewItem{Text: env.ResetButton, Button: actionReset})
