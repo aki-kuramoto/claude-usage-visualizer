@@ -9,6 +9,7 @@
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #include "gui_darwin.h"
+#include "reset_darwin.h"
 #include "_cgo_export.h"
 
 static const CGFloat kWidth = 380; // the whole window, frame included
@@ -640,6 +641,9 @@ typedef NS_ENUM(NSInteger, CUVBoxKind) { CUVBoxClose, CUVBoxShade, CUVBoxMinimiz
 @property(nonatomic, strong) NSLayoutConstraint *containerLeading;
 @property(nonatomic, strong) NSLayoutConstraint *containerWidth;
 @property(nonatomic, strong) NSArray<CUVMenuTitleView *> *menuTitles;
+// resetPage is the window with claude.ai's usage page, whose reset button the
+// usage window's button presses.
+@property(nonatomic, strong) CUVResetPage *resetPage;
 // chromeKey is the theme and the language the frame was last set up for.
 @property(nonatomic, copy) NSString *chromeKey;
 @end
@@ -671,6 +675,18 @@ static CUVAppDelegate *delegate;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
+    __weak CUVAppDelegate *weakSelf = self;
+    self.resetPage = [[CUVResetPage alloc] init];
+    self.resetPage.text = ^(NSString *key) {
+        return [weakSelf T:key];
+    };
+    self.resetPage.onChange = ^{
+        [weakSelf render];
+    };
+    self.resetPage.sees = ^BOOL {
+        CUVAppDelegate *d = weakSelf;
+        return !d.compact && (d.window.visible || getenv("CUV_HIDDEN"));
+    };
     [self buildWindow];
     // The time markers and the time left move on even when nothing new has
     // been read, so draw again now and then.
@@ -680,6 +696,7 @@ static CUVAppDelegate *delegate;
                                           if (self.window.isVisible) {
                                               [self render];
                                           }
+                                          [self.resetPage checkIfDue];
                                       }];
     NSNotificationCenter *ws = [[NSWorkspace sharedWorkspace] notificationCenter];
     [ws addObserver:self selector:@selector(willSleep:) name:NSWorkspaceWillSleepNotification object:nil];
@@ -690,6 +707,15 @@ static CUVAppDelegate *delegate;
         [self showWindow:nil];
         [NSApp activateIgnoringOtherApps:YES];
     }
+    // For development, with another page only (see reset_darwin.m).
+    if (getenv("CUV_RESET_URL") && getenv("CUV_RESET_ANSWER")) {
+        if (strcmp(getenv("CUV_RESET_ANSWER"), "check") == 0) {
+            [self.resetPage check];
+        } else {
+            [self.resetPage start];
+        }
+    }
+    [self.resetPage checkIfDue];
 }
 
 // placeForTesting puts the window's top-left corner where the environment
@@ -788,11 +814,61 @@ static CUVAppDelegate *delegate;
     goFetchNow();
 }
 
+// resetTitle is what pressing the reset button does, by what is known about a
+// reset.
+- (NSString *)resetTitle {
+    switch (self.resetPage.has) {
+    case CUVResetHasReady:
+        return [self T:self.resetPage.busy ? @"reset_busy" : @"reset_button"];
+    case CUVResetHasLoggedOut:
+        return [self T:@"reset_login_button"];
+    default:
+        return [self T:@"reset_check_button"];
+    }
+}
+
+// resetNote says what is known about a reset, or is empty when the button
+// says it all.
+- (NSString *)resetNote {
+    CUVResetHas has = self.resetPage.has;
+    if (has == CUVResetHasReady) {
+        return @"";
+    }
+    if (self.resetPage.checking || has == CUVResetHasUnknown) {
+        return [self T:@"reset_checking"];
+    }
+    if (has == CUVResetHasNone) {
+        return fill([self T:@"reset_none_at"], @"time", formatTime(self.resetPage.checkedAt, [self dateLocale]));
+    }
+    return has == CUVResetHasUnsure ? [self T:@"reset_unsure"] : @"";
+}
+
+// showsResetButton is whether pressing leads anywhere: not without a reset,
+// and not while looking for one. The menu can look again at any time.
+- (BOOL)showsResetButton {
+    CUVResetHas has = self.resetPage.has;
+    return has == CUVResetHasReady ||
+           (!self.resetPage.checking && (has == CUVResetHasLoggedOut || has == CUVResetHasUnsure));
+}
+
+- (void)resetLimits:(id)sender {
+    if (self.resetPage.has == CUVResetHasReady) {
+        [self.resetPage start];
+    } else {
+        [self.resetPage check];
+    }
+}
+
+- (void)openResetPage:(id)sender {
+    [self.resetPage open];
+}
+
 // copy: reaches here, through the responder chain, when no selected text
 // takes it first: Cmd+C then copies all of the contents, laid out the way a
 // Windows message box copies itself (see copyText in view.go).
 - (void)copy:(id)sender {
-    char *s = goCopyText();
+    char *s = goCopyText((char *)[self resetNote].UTF8String,
+                         [self showsResetButton] ? (char *)[self resetTitle].UTF8String : "");
     NSString *text = [NSString stringWithUTF8String:s] ?: @"";
     free(s);
     NSPasteboard *pb = [NSPasteboard generalPasteboard];
@@ -835,6 +911,8 @@ static CUVAppDelegate *delegate;
     NSMenu *usage = [[NSMenu alloc] initWithTitle:[self T:@"menu_usage"]];
     NSMenuItem *fetch = [usage addItemWithTitle:[self T:@"menu_fetch_now"] action:@selector(fetchNow:) keyEquivalent:@"r"];
     fetch.target = self;
+    [self addItem:@"reset_button" action:@selector(resetLimits:) key:@"" shift:NO to:usage];
+    [self addItem:@"menu_reset_page" action:@selector(openResetPage:) key:@"" shift:NO to:usage];
     NSMenuItem *show = [usage addItemWithTitle:[self T:@"menu_show"] action:@selector(showWindow:) keyEquivalent:@"1"];
     show.target = self;
     NSMenuItem *compact = [usage addItemWithTitle:[self T:@"menu_compact"] action:@selector(toggleCompact:) keyEquivalent:@"C"];
@@ -985,6 +1063,9 @@ static CUVAppDelegate *delegate;
     [self addItem:@"menu_fetch_now" action:@selector(fetchNow:) key:@"r" shift:NO to:usage];
     // No target: copy: goes to the selected text first, as Cmd+C does.
     [self addItem:@"menu_copy" action:@selector(copy:) key:@"c" shift:NO to:usage].target = nil;
+    [usage addItem:[NSMenuItem separatorItem]];
+    [self addItem:@"reset_button" action:@selector(resetLimits:) key:@"" shift:NO to:usage];
+    [self addItem:@"menu_reset_page" action:@selector(openResetPage:) key:@"" shift:NO to:usage];
     NSMenu *view = [[NSMenu alloc] init];
     [self addItem:@"menu_compact" action:@selector(toggleCompact:) key:@"C" shift:YES to:view];
     NSMenu *settings = [[NSMenu alloc] init];
@@ -1277,6 +1358,17 @@ static CUVAppDelegate *delegate;
               spacingAfter:14];
     }
 
+    // What is known about a reset of the limits.
+    NSString *note = [self resetNote];
+    if (note.length > 0) {
+        [self addFullWidth:makeLabel(note, 12, [NSColor secondaryLabelColor], NO) spacingAfter:-1];
+    }
+    if ([self showsResetButton]) {
+        NSButton *reset = [NSButton buttonWithTitle:[self resetTitle] target:self action:@selector(resetLimits:)];
+        reset.enabled = !self.resetPage.busy;
+        [self.stack addArrangedSubview:reset];
+    }
+
     [self fitWindow];
     [self fillSettingsInfo];
 }
@@ -1339,6 +1431,10 @@ static CUVAppDelegate *delegate;
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action == @selector(toggleCompact:)) {
         item.state = self.compact ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    if (item.action == @selector(resetLimits:)) {
+        item.title = [self resetTitle];
+        return !self.resetPage.busy && !self.resetPage.checking;
     }
     return YES;
 }

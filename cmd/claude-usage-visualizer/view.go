@@ -33,6 +33,7 @@ const (
 	actionSettings action = "settings"
 	actionTrust    action = "trust"
 	actionRecheck  action = "recheck"
+	actionReset    action = "reset"
 )
 
 // defaultSpacing is the gap below an item that sets none of its own.
@@ -86,6 +87,11 @@ type viewEnv struct {
 	DaysElapse func(reset time.Time, window time.Duration) (float64, bool)
 	DaysAhead  func(reset time.Time, window time.Duration) (float64, bool)
 	DaysError  string
+	// ResetNote and ResetButton are what the window says about a reset of the
+	// limits on claude.ai, and its button for it. Either may be empty (only
+	// the macOS window has them).
+	ResetNote   string
+	ResetButton string
 }
 
 // text looks a string up in the state's table, falling back to the key.
@@ -246,6 +252,12 @@ func buildView(st app.State, env viewEnv) []viewItem {
 		pct("elapsed_ahead", lv.AheadMarker)
 		lv.Info = strings.Join(parts, " · ")
 		add(viewItem{Limit: lv, After: 14})
+	}
+	if env.ResetNote != "" {
+		add(viewItem{Text: env.ResetNote})
+	}
+	if env.ResetButton != "" {
+		add(viewItem{Text: env.ResetButton, Button: actionReset})
 	}
 	return items
 }

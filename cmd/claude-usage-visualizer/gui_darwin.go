@@ -228,7 +228,7 @@ func shellQuote(s string) string {
 // macOS line ends. The caller frees the result.
 //
 //export goCopyText
-func goCopyText() *C.char {
+func goCopyText(resetNote, resetButton *C.char) *C.char {
 	st := controller.State()
 	items := buildView(st, viewEnv{
 		Now: time.Now(),
@@ -238,7 +238,9 @@ func goCopyText() *C.char {
 		DaysAhead: func(reset time.Time, window time.Duration) (float64, bool) {
 			return controller.DaysAhead(reset, window, time.Now())
 		},
-		DaysError: controller.DaysError(),
+		DaysError:   controller.DaysError(),
+		ResetNote:   C.GoString(resetNote),
+		ResetButton: C.GoString(resetButton),
 	})
 	return C.CString(strings.ReplaceAll(copyText(text(st, "window_title"), items), "\r\n", "\n"))
 }

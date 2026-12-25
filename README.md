@@ -175,6 +175,19 @@ The five-hour limit's period begins with the first use after the previous one ha
 - If you use the same account on several machines, turn this on on one of them only: otherwise they may each send a prompt at the same moment.
 - The last attempt and start are kept in `warm-up.json`; the operation log records each prompt (`warm_up`) with what it cost, and each change of decision.
 
+## Resetting the limits (macOS)
+
+claude.ai sometimes offers a reset of your limits. The window tells whether you have one, and has a button to use it, which presses the button on claude.ai's usage page for you.
+
+- Not logged in: "Log In to Check for a Reset…" opens the page in a window of the app, and once you have logged in, the app looks for a reset and closes the page. The login is separate from your browser's and from `claude`'s, and is kept between starts. You log in on the site yourself; the app does not read or store your password. The title of that window shows the host you are on.
+- With a reset: "Reset the Limits…" opens the site's confirmation, and the app shows you what it says. The reset is used only if you agree there, and it can't be taken back. The app never uses a reset by itself.
+- Without one: the window says so, with the time it was checked, and has no button.
+- Once you have opened the site in the app, the app loads the page out of sight to look for a reset: at the start, every six hours, and after you close the page. If you never open it there, the app does not go to the site. Usage > Check for a Reset… looks at once.
+- The page is not a published interface. When it has changed and the app can't tell which button to press, it presses nothing, and leaves the page open for you to press it. Don't leave it to the last minute before a reset expires.
+- Some ways of logging in may not work in the window: Google, for one, has announced that it does not allow its login in web views inside apps. Try another way that the site offers, such as an email.
+- Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) restrict accessing its services through automated means. Whether this button is fine under the terms that apply to you is for you to judge.
+- The operation log records each step (`reset`). The Windows window does not have the button yet.
+
 ## For agents (MCP)
 
 The same program also serves the recorded usage to agents as an MCP server, over standard input and output:
@@ -216,6 +229,7 @@ go test ./...
 - `-base <dir>` keeps the settings and records in another directory, apart from the ones you use.
 - With the environment variable `CUV_SNAPSHOT_DIR=<dir>`, the app writes PNGs of its windows as it draws them, in both the front and the background look. With `CUV_HIDDEN=1` as well, it shows no window, never comes to the front and has no Dock icon (on Windows, no icon in the notification area), so the drawing can be checked without disturbing your screen. On Windows, the drop-down lists of the settings window come out empty in these PNGs; on the screen they are filled.
 - `CUV_WINDOW_AT=x,y` puts the window's top-left corner there when it is first shown (on macOS in the coordinates of System Events: from the top left of the main screen, y growing downwards; on Windows in pixels of the virtual screen).
+- `CUV_RESET_URL=<url>` makes "Reset the Limits…" work on another page than claude.ai's, such as a fake one on localhost. With `CUV_RESET_ANSWER=use` (or `cancel`) as well, the app presses the button at the start and gives that answer itself, so the whole way can be checked with `CUV_HIDDEN`. With `CUV_RESET_ANSWER=check` it acts as if the button for logging in was pressed. The answer is ignored without `CUV_RESET_URL`.
 - `go run ./tools/genicon` draws the icon again. It is a usage gauge with a troubled face `>_<` made of terminal prompt characters; it does not use Anthropic's logo or characters. It also writes `cmd/claude-usage-visualizer/rsrc_windows_*.syso`, the Windows icon and manifest that `go build` links in. `AppIcon.icns` needs `iconutil`, which only macOS has; on other systems it is left as it is.
 - On Windows, `go run ./cmd/claude-usage-visualizer` also opens a console window next to the app; the installer builds with `-ldflags=-H=windowsgui`, which does not. Only one copy runs for each data directory (`-base`); starting another shows the window of the one running.
 
@@ -400,6 +414,19 @@ Claude Code のログインには期限があります。期限が近づくと�
 - 同じアカウントを何台かのマシンで使うときは、オンにするのは 1 台だけにしてください。両方が同じ瞬間に送ることがあります。
 - 最後に試した時刻と始めた時刻は `warm-up.json` に保存します。送るたびに動作の記録 (`warm_up`) に費用と一緒に残し、判断が変わったときにもその判断を残します。
 
+## 上限のリセット (macOS)
+
+claude.ai では、上限のリセットを使えることがあります。ウィンドウに、使えるリセットがあるかどうかを表示し、あるときは、それを使うボタンを出します。このボタンは、claude.ai の使用量ページのボタンを代わりに押します。
+
+- ログインしていないとき: 「ログインしてリセットを確認…」を押すと、アプリのウィンドウにページが開きます。ログインが終わると、アプリが使えるリセットを探して、ページを閉じます。このログインは、ブラウザーや `claude` のログインとは別のもので、アプリを起動し直しても残ります。ログインはサイトの上で自分で行います。アプリはパスワードを読まず、保存もしません。そのウィンドウのタイトルに、いま開いているホスト名が出ます。
+- リセットがあるとき: 「上限をリセット…」を押すと、サイトの確認画面を開き、アプリがその文章を見せます。そこで同意したときだけリセットを使います。使ったリセットは元に戻せません。アプリが自分からリセットを使うことはありません。
+- リセットがないとき: ないことと、確認した時刻を表示します。ボタンは出しません。
+- アプリの中でサイトを一度でも開いたあとは、起動したとき、6 時間ごと、ページを閉じたあとに、画面に出さずにページを読み込んで、リセットがあるかを確認します。一度も開いていなければ、アプリはサイトに接続しません。「使用量」→「リセットを確認…」で、すぐに確認することもできます。
+- このページは公開されたインターフェースではありません。ページが変わって、どのボタンを押せばよいかわからないときは、何も押さずにページを開いたままにするので、自分で押してください。リセットの期限の直前まで待たないことをおすすめします。
+- ログインの方法によっては、このウィンドウで使えないことがあります。たとえば Google は、アプリの中の Web ビューでのログインを認めないと発表しています。そのときは、メールアドレスなど、サイトにあるほかの方法を試してください。
+- Anthropic の[個人向けの利用規約](https://www.anthropic.com/legal/consumer-terms)は、自動化された手段でのサービスの利用を制限しています。自分に適用される規約のもとで、このボタンを使ってよいかは、自分で判断してください。
+- 各段階を操作ログに記録します (`reset`)。Windows のウィンドウには、まだこのボタンがありません。
+
 ## エージェントから使う (MCP)
 
 同じプログラムは、記録した使用量をエージェントに渡す MCP サーバーとしても動きます (標準入出力で話します)。
@@ -441,6 +468,7 @@ go test ./...
 - `-base <ディレクトリ>` を付けると、設定と記録を普段のものとは別の場所に置きます。
 - 環境変数 `CUV_SNAPSHOT_DIR=<ディレクトリ>` を付けると、アプリは描くたびにウィンドウを PNG で書き出します (前面と後ろの両方の見た目)。`CUV_HIDDEN=1` も付けると、ウィンドウを画面に出さず、前面にも出ず、Dock にもアイコンを出さない (Windows では通知領域にも出さない) ので、画面を乱さずに描画を確かめられます。Windows では、設定画面のドロップダウンが PNG では空になりますが、画面では入っています。
 - `CUV_WINDOW_AT=x,y` で、最初にウィンドウを出す位置 (左上の角) を指定できます。macOS では座標は System Events と同じで、メインの画面の左上が原点、下向きが正です。Windows では仮想画面のピクセルです。
+- `CUV_RESET_URL=<url>` を付けると、「上限をリセット…」が claude.ai ではなく、localhost の偽のページなど、別のページを相手に動きます。`CUV_RESET_ANSWER=use` (または `cancel`) も付けると、起動時にボタンを押し、確認にもその答えを自分で返すので、`CUV_HIDDEN` のままで通しで確かめられます。`CUV_RESET_ANSWER=check` なら、ログインして確認するボタンを押したときと同じ動きをします。`CUV_RESET_URL` がなければ、この答えは無視します。
 - `go run ./tools/genicon` でアイコンを描き直せます。使用量のゲージと、ターミナルのプロンプトの文字で描いた困った顔 `>_<` で、Anthropic のロゴやキャラクターは使っていません。Windows の exe に入れるアイコンと manifest (`cmd/claude-usage-visualizer/rsrc_windows_*.syso`、`go build` が自動で取り込みます) もここで書き出します。`AppIcon.icns` には macOS にしかない `iconutil` が要るので、ほかの OS ではそのままにします。
 - Windows で `go run ./cmd/claude-usage-visualizer` とすると、アプリの横にコンソールのウィンドウも開きます。インストーラーは `-ldflags=-H=windowsgui` でビルドするので開きません。データのディレクトリ (`-base`) ごとに 1 つしか動かず、もう 1 つ起動すると、動いている方のウィンドウを出します。
 

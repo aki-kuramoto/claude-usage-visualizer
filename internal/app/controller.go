@@ -334,6 +334,11 @@ func (c *Controller) NoteWindow(what string) {
 	c.log.Add(oplog.KindWindow, "", map[string]any{"what": what})
 }
 
+// NoteReset logs a step of pressing the reset button on claude.ai.
+func (c *Controller) NoteReset(what string) {
+	c.log.Add(oplog.KindReset, "", map[string]any{"what": what})
+}
+
 // NotePower logs that the machine went to sleep or woke, and reads usage
 // right after waking.
 func (c *Controller) NotePower(what string) {
