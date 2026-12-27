@@ -1,5 +1,9 @@
 # claude-usage-visualizer
 
+<p align="center">
+  <img src="assets/icon/png/icon-512.png" width="160" alt="The app icon: a round usage gauge with a troubled face, &gt;_&lt;">
+</p>
+
 > **Note:** The second half of this document is available in Japanese (日本語).
 
 A small desktop app that shows how much of your Claude Code plan limits you have used (the five-hour limit and the weekly limits) as bars in a small window, and keeps a record of the values it reads.
@@ -242,6 +246,10 @@ go test ./...
 ---
 
 # claude-usage-visualizer (日本語)
+
+<p align="center">
+  <img src="assets/icon/png/icon-512.png" width="160" alt="アプリのアイコン: 困った顔 &gt;_&lt; の付いた、丸い使用量のゲージ">
+</p>
 
 Claude Code のプランの使用状況 (5 時間枠と週の枠の使用率) を小さなウィンドウにバーで表示し、読み取った値を記録し続けるアプリです。
 
