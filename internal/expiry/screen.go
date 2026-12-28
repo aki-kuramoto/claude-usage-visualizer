@@ -1,11 +1,12 @@
 // Package expiry finds out how soon Claude Code's login expires.
 //
-// Claude Code says so only on its interactive screen: when the login is
-// close to expiring it shows "Your login expires in 3 days · run /login to
-// renew" right after starting. Neither "claude auth status" nor the -p mode
-// this application otherwise uses reports it. So this package starts the
-// interactive claude on a pseudo terminal, reads what it draws for a few
-// seconds, and stops it.
+// Since Claude Code 2.1.318, "claude auth status" gives the date; see FromDate.
+//
+// Before that, Claude Code said so only on its interactive screen: when the
+// login is close to expiring it shows "Your login expires in 3 days · run
+// /login to renew" right after starting. For those versions this package starts
+// the interactive claude on a pseudo terminal, reads what it draws for a few
+// seconds, and stops it. Any question claude asks first hides the warning.
 //
 // The screen is read as a stream of text with the escape sequences turned
 // into spaces, not by emulating a terminal: claude separates words with
@@ -43,7 +44,11 @@ const (
 // Result is one reading of the screen.
 type Result struct {
 	Status   Status `json:"status"`
-	DaysLeft int    `json:"days_left,omitempty"`
+	DaysLeft int    `json:"days_left"`
+	// ExpiresAt is the date claude gave, if any, and Source where the result
+	// came from.
+	ExpiresAt string `json:"expires_at,omitempty"`
+	Source    string `json:"source,omitempty"`
 	// Excerpt is the end of the screen text, for the operation log when the
 	// screen was not understood.
 	Excerpt string `json:"excerpt,omitempty"`

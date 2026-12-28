@@ -15,6 +15,10 @@ type Auth struct {
 	LoggedIn         bool   `json:"loggedIn"`
 	AuthMethod       string `json:"authMethod"`
 	SubscriptionType string `json:"subscriptionType,omitempty"`
+	// LoginExpiresAt is when the login ends, as printed: a time, or null when
+	// claude knows none. It is nil before Claude Code 2.1.318, which does not
+	// print it.
+	LoginExpiresAt json.RawMessage `json:"loginExpiresAt,omitempty"`
 }
 
 // AuthStatus runs "claude auth status --json". It takes a fraction of a

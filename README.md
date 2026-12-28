@@ -128,20 +128,26 @@ Logging in may take two attempts: in one case, the first authentication in the b
 
 ## Login expiry check
 
-Claude Code's login expires. When it is close to expiring, Claude Code says so ("Your login expires in 3 days · run /login to renew") right after the interactive screen starts, but only there: neither `claude -p` nor `claude auth status` reports it.
+Claude Code's login expires. The app asks `claude auth status` for the date about once an hour (and shortly after starting, and right after you log in again). From a week before the login may end, the window says how many days are left and offers the "Log In…" and "Check Again" buttons.
 
-So about once a day (and shortly after starting, and right after you log in again), the app starts the interactive `claude` on a pseudo terminal for a few seconds and reads whether that warning is on the screen. If it is, the window says how many days are left and offers the "Log In…" and "Check Again" buttons.
+- A login can end up to three days before its date: `claude auth status --text` gives a range ("Sign-in ends: between 2027-01-01 and 2027-01-04"). The app counts the days to the earlier end, so the login may well last a little longer than it says.
+- After you log in with the "Log In…" button, the app looks again by itself once the login has succeeded, and the warning goes away. If you logged in some other way (with `/login` in Claude Code, say), press "Check Again", or wait for the next look.
+- Asking starts no conversation and uses nothing of your plan.
+- When there is no date to be had, the operation log says why (`login_expiry`).
 
-- After you log in with the "Log In…" button, the app looks again by itself once the login has succeeded, and the warning goes away. If you logged in some other way (with `/login` in Claude Code, say), press "Check Again".
-- Nothing is typed, so no conversation starts and nothing is recorded.
-- Each check takes a few seconds of CPU and runs your SessionStart hooks. MCP servers are not started.
-- Each check uses a very small part of your plan: when the interactive `claude` starts, Claude Code itself sends the model one tiny request (a one-word message answered with at most one token), as its debug log (`--debug-file`) shows. This is why the app looks only once a day, after a login, and when you ask.
-- It reads text on a screen, so a change in Claude Code's screen may break it.
-- It works on macOS, Linux and Windows (on Windows through the pseudo console, ConPTY).
+### Claude Code before 2.1.318
+
+Older versions do not give the date. They only say "Your login expires in 3 days · run /login to renew" right after the interactive screen starts. With such a version, the app starts the interactive `claude` on a pseudo terminal for a few seconds, about once a day, and reads whether that warning is on the screen. Updating Claude Code is better:
+
+- A question that Claude Code asks first (whether to use your browser, say) hides the warning, and so does a change in its screen.
+- Each look takes a few seconds of CPU, runs your SessionStart hooks, and uses a very small part of your plan: Claude Code itself sends the model one tiny request when it starts. Nothing is typed, so no conversation starts. MCP servers are not started.
+- The working directory has to be trusted once (see below).
 
 To turn it off, clear "Check when the login expires" in the settings, or write `login_expiry_check = false;` in `settings.setay`.
 
 ### Trusting the working directory once
+
+This is only for Claude Code before 2.1.318.
 
 When the interactive `claude` starts in a directory you have not trusted yet, it first asks whether you trust it. The app's working directory (`~/.app-data/claude-usage-visualizer/work/`) starts out untrusted, so the question comes before the warning the app is looking for.
 
@@ -373,20 +379,26 @@ go run ./cmd/claude-usage-visualizer -headless
 
 ## ログインの期限の確認
 
-Claude Code のログインには期限があります。期限が近づくと、Claude Code は対話画面の起動直後に「Your login expires in 3 days · run /login to renew」と知らせますが、この知らせは対話画面にしか出ません。`claude -p` にも `claude auth status` にも出てきません。
+Claude Code のログインには期限があります。アプリは 1 時間に 1 回ほど (起動の少しあとと、ログインし直した直後にも)、`claude auth status` で期限の日付を確かめます。ログインが切れるかもしれない日の 1 週間前から、あと何日かと、「ログインする…」と「もう一度確かめる」のボタンを出します。
 
-そこでアプリは、1 日 1 回ほど (起動の少しあとと、ログインし直した直後にも)、対話モードの `claude` を疑似端末で数秒だけ起動し、画面にこの知らせが出ていないかを読みます。出ていれば、期限まであと何日かと、「ログインする…」と「もう一度確かめる」のボタンを出します。
+- ログインは、期限の日付より最大 3 日早く切れることがあります。`claude auth status --text` も「Sign-in ends: between 2027-01-01 and 2027-01-04」のように幅で示します。アプリは早いほうの日までの日数を出すので、実際にはもう少し長く使えることもあります。
+- 「ログインする…」ボタンからログインし直すと、ログインが成功したところでアプリが自分でもう一度確かめ、知らせは消えます。ほかの方法 (Claude Code の `/login` など) でログインし直したときは、「もう一度確かめる」を押すか、次の確認を待ってください。
+- 確かめても会話は始まらず、プランの使用量も使いません。
+- 日付が分からないときは、理由を操作ログに残します (`login_expiry`)。
 
-- 「ログインする…」ボタンからログインし直すと、ログインが成功したところでアプリが自分でもう一度確かめ、知らせは消えます。ほかの方法 (Claude Code の `/login` など) でログインし直したときは、「もう一度確かめる」を押してください。
-- 何も入力しないので、会話は始まらず、記録も残りません。
-- 1 回ごとに数秒の CPU を使い、ユーザーの SessionStart のフックが実行されます。MCP サーバーは起動しません。
-- 1 回ごとに、プランの使用量をごくわずかに使います。対話モードの `claude` は起動するときに、Claude Code 自身がモデルにごく小さな要求 (1 語のメッセージを送り、応答は最大 1 トークン) を 1 件送るためです。Claude Code のデバッグの記録 (`--debug-file`) で確かめられます。アプリが確かめるのを 1 日 1 回と、ログインのあとと、ボタンを押したときに絞っているのはこのためです。
-- 画面の文字を読む仕組みなので、Claude Code の画面が変わると読めなくなることがあります。
-- macOS、Linux、Windows で動きます (Windows では疑似コンソール ConPTY を使います)。
+### 2.1.318 より前の Claude Code
+
+古い版は日付を答えません。対話画面の起動直後に「Your login expires in 3 days · run /login to renew」と知らせるだけです。そのような版では、アプリは 1 日 1 回ほど、対話モードの `claude` を疑似端末で数秒だけ起動し、画面にこの知らせが出ていないかを読みます。Claude Code を更新するほうが確実です。
+
+- Claude Code が先に何かを質問したとき (ブラウザーを使うかどうかなど) や、画面が変わったときは、知らせを読めません。
+- 1 回ごとに数秒の CPU を使い、ユーザーの SessionStart のフックが実行されます。プランの使用量もごくわずかに使います (Claude Code 自身が、起動するときにモデルにごく小さな要求を送るためです)。何も入力しないので会話は始まらず、MCP サーバーも起動しません。
+- 作業フォルダーを一度だけ信頼してもらう必要があります (下を見てください)。
 
 この確認が要らなければ、設定画面の「ログインの期限を確かめる」を外すか、`settings.setay` で `login_expiry_check = false;` にしてください。
 
 ### 作業フォルダーを一度だけ信頼してもらう理由
+
+2.1.318 より前の Claude Code でだけ必要です。
 
 まだ信頼していないフォルダーで対話モードの `claude` を起動すると、Claude Code はまずそのフォルダーを信頼するかを確認します。アプリの作業フォルダー (`~/.app-data/claude-usage-visualizer/work/`) も最初は信頼されていないので、この確認が先に出て、アプリが探している知らせにたどり着けません。
 

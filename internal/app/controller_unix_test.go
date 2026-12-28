@@ -299,7 +299,8 @@ func TestLoggedOutAndBack(t *testing.T) {
 	}
 }
 
-// expiryClaude is logged in, and on the interactive screen (started with
+// expiryClaude is a Claude Code before 2.1.318, which gives no date. It is
+// logged in, and on the interactive screen (started with
 // --strict-mcp-config alone) warns that the login expires in 2 days.
 const expiryClaude = `#!/bin/sh
 if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; fi
@@ -338,6 +339,32 @@ func TestCheckExpiry(t *testing.T) {
 	c.applySettings(s)
 	if got := c.checkExpiry(context.Background(), "test"); got != "" || c.State().LoginExpiry != nil {
 		t.Errorf("off: %q %+v", got, c.State().LoginExpiry)
+	}
+}
+
+// A claude that gives the date is not started on a screen: the one here would
+// ask a question there, as Claude Code may at any time.
+func TestCheckExpiryFromDate(t *testing.T) {
+	p := paths.Paths{Base: t.TempDir()}
+	fake := filepath.Join(p.Base, "claude")
+	date := time.Now().Add(5*24*time.Hour - time.Hour).UTC().Format(time.RFC3339)
+	os.WriteFile(fake, []byte(`#!/bin/sh
+if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"`+date+`"}'; exit 0; fi
+touch `+filepath.Join(p.Base, "started")+`; echo 'Use my browser?'; sleep 60
+`), 0o755)
+	s := settings.Default()
+	s.ClaudePath = fake
+	c := New(p, oplog.New(p.Logs(), nil, nil), s, (&recorder{}).publish)
+
+	if got := c.checkExpiry(context.Background(), "test"); got != expiry.StatusDays {
+		t.Fatalf("got %q", got)
+	}
+	// The login may end three days before the date.
+	if e := c.State().LoginExpiry; e == nil || e.DaysLeft != 2 || e.Source != expiry.SourceAuthStatus {
+		t.Errorf("state: %+v", e)
+	}
+	if _, err := os.Stat(filepath.Join(p.Base, "started")); err == nil {
+		t.Error("the interactive claude was started")
 	}
 }
 

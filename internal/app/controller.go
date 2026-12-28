@@ -947,26 +947,30 @@ func limitsOf(n *usage.Norm) []Limit {
 	return out
 }
 
-// LoginExpiry is the result of reading the interactive screen.
+// LoginExpiry is how soon the login expires, as far as is known.
 type LoginExpiry struct {
 	Status    expiry.Status `json:"status"`
-	DaysLeft  int           `json:"days_left,omitempty"`
+	DaysLeft  int           `json:"days_left"`
 	CheckedAt string        `json:"checked_at"`
+	Source    string        `json:"source,omitempty"`
 }
 
-// ExpiryInterval is how often the login's expiry is checked, and
-// TrustRecheck how often while the working directory still needs trusting
+// ExpiryInterval is how often the login's expiry is asked of "claude auth
+// status", which is cheap; ScreenInterval how often it is read from the
+// interactive screen of an older Claude Code; and TrustRecheck how often while the working directory still needs trusting
 // (a look then costs a fraction of a second: the dialog shows at once).
 var (
-	ExpiryInterval = 24 * time.Hour
+	ExpiryInterval = time.Hour
+	ScreenInterval = 24 * time.Hour
 	TrustRecheck   = 10 * time.Minute
 	expiryFirst    = 15 * time.Second // after start, once the first reading is done
 )
 
 // CheckExpiryNow asks for a look at the login's expiry outside the schedule.
 // It is ignored while a look is going on: that look's result is as new.
-// Each look starts the interactive claude, which sends one tiny request to
-// the model (about ten tokens), so the reasons below ask only when needed.
+// With an older Claude Code, each look starts the interactive claude, which
+// sends one tiny request to the model (about ten tokens), so the reasons below
+// ask only when needed.
 func (c *Controller) CheckExpiryNow(reason string) {
 	if c.State().ExpiryChecking {
 		return
@@ -1011,6 +1015,9 @@ func (c *Controller) runExpiry(ctx context.Context) {
 		}
 		status := c.checkExpiry(ctx, reason)
 		wait := ExpiryInterval
+		if e := c.State().LoginExpiry; e != nil && e.Source == expiry.SourceScreen {
+			wait = ScreenInterval
+		}
 		if status == expiry.StatusTrustNeeded {
 			wait = TrustRecheck
 		}
@@ -1018,9 +1025,9 @@ func (c *Controller) runExpiry(ctx context.Context) {
 	}
 }
 
-// checkExpiry looks at the interactive screen once, unless the check is off
-// or claude is not logged in (then there is no login to expire, and the
-// screen would say so only after some ten seconds).
+// checkExpiry finds out once how soon the login expires, unless the check is
+// off or claude is not logged in. "claude auth status" gives the date. Only a
+// Claude Code too old for that has its interactive screen read.
 func (c *Controller) checkExpiry(ctx context.Context, reason string) expiry.Status {
 	if !c.State().Settings.LoginExpiryCheck {
 		c.setExpiry(nil)
@@ -1036,6 +1043,8 @@ func (c *Controller) checkExpiry(ctx context.Context, reason string) expiry.Stat
 		r = expiry.Result{Status: expiry.StatusUnknown, Excerpt: err.Error()}
 	case !a.LoggedIn:
 		r = expiry.Result{Status: expiry.StatusLoggedOut}
+	case a.LoginExpiresAt != nil:
+		r = expiry.FromDate(a.LoginExpiresAt, time.Now())
 	default:
 		path, perr := c.ClaudePath()
 		if perr != nil {
@@ -1050,11 +1059,12 @@ func (c *Controller) checkExpiry(ctx context.Context, reason string) expiry.Stat
 		if err != nil {
 			r = expiry.Result{Status: expiry.StatusUnknown, Excerpt: err.Error()}
 		}
+		r.Source = expiry.SourceScreen
 	}
 	c.log.Add(oplog.KindLoginExpiry, "", map[string]any{
 		"reason": reason, "result": r, "duration_ms": time.Since(start).Milliseconds(),
 	})
-	c.setExpiry(&LoginExpiry{Status: r.Status, DaysLeft: r.DaysLeft, CheckedAt: FormatTime(time.Now())})
+	c.setExpiry(&LoginExpiry{Status: r.Status, DaysLeft: r.DaysLeft, CheckedAt: FormatTime(time.Now()), Source: r.Source})
 	return r.Status
 }
 
