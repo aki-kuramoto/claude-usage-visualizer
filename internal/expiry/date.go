@@ -41,6 +41,7 @@ func FromDate(loginExpiresAt json.RawMessage, now time.Time) Result {
 		return r
 	}
 	if at == nil {
+		r.Status = StatusNoDate
 		r.Excerpt = "claude auth status knows no date"
 		return r
 	}

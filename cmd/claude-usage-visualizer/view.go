@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/expiry"
 )
 
 // tone is the colour role of a piece of text; each OS picks the colour.
@@ -120,6 +121,7 @@ func buildView(st app.State, env viewEnv) []viewItem {
 		status = app.StatusPending
 	}
 	failed := status == app.StatusFailed
+	partial := status == app.StatusPartial
 	fetching := ""
 	if st.Fetching {
 		fetching = text(st, "fetching_suffix")
@@ -157,7 +159,11 @@ func buildView(st app.State, env viewEnv) []viewItem {
 		when := fill(text(st, "read_at"), "time", formatTime(parseTime(st.LastSuccessAt), locale)) + fetching
 		add(viewItem{Text: when, Size: 12, Tone: toneSecondary})
 	}
-	if failed && st.Error != "" {
+	if partial {
+		add(viewItem{Text: text(st, "partial_title"), Size: 12, Tone: toneOrange, Bold: true})
+		add(viewItem{Text: text(st, "err_format_body"), Size: 12, Tone: toneLabel})
+	}
+	if (failed || partial) && st.Error != "" {
 		add(viewItem{Text: st.Error, Size: 11, Tone: toneTertiary})
 	}
 	// The login's expiry, when the check found something to say.
@@ -177,6 +183,9 @@ func buildView(st app.State, env viewEnv) []viewItem {
 			add(viewItem{Text: text(st, "expiry_trust"), Size: 11, Tone: toneSecondary})
 			add(viewItem{Text: text(st, "trust_button"), Button: actionTrust})
 		}
+	}
+	if note := expiryNote(st); note != "" {
+		add(viewItem{Text: note, Size: 11, Tone: toneSecondary})
 	}
 	if env.DaysError != "" {
 		add(viewItem{Text: fill(text(st, "days_error"), "error", env.DaysError), Size: 11, Tone: toneRed})
@@ -233,7 +242,9 @@ func buildView(st app.State, env viewEnv) []viewItem {
 		}
 
 		var parts []string
-		if reset.IsZero() {
+		if l.ResetText != "" {
+			parts = append(parts, fill(text(st, "reset_unreadable"), "text", l.ResetText))
+		} else if reset.IsZero() {
 			parts = append(parts, text(st, "no_reset"))
 		} else {
 			parts = append(parts, fill(text(st, "resets_at"), "time", formatTime(reset, locale)))
@@ -252,8 +263,8 @@ func buildView(st app.State, env viewEnv) []viewItem {
 		lv.Info = strings.Join(parts, " · ")
 		add(viewItem{Limit: lv, After: 14})
 	}
-	if env.ResetNote != "" {
-		add(viewItem{Text: env.ResetNote, Size: 12, Tone: toneSecondary})
+	if note := resetNote(st, env.ResetNote); note != "" {
+		add(viewItem{Text: note, Size: 12, Tone: toneSecondary})
 	}
 	if env.ResetButton != "" {
 		add(viewItem{Text: env.ResetButton, Button: actionReset})
@@ -280,9 +291,36 @@ func compactTitle(st app.State) string {
 	return strings.Join(parts, "  ·  ")
 }
 
-// loggedOut tells whether claude is not logged in, which needs the user.
-func loggedOut(st app.State) bool {
-	return st.Status == app.StatusFailed && st.ErrorKind == "not_logged_in"
+// expiryNote says that the latest look at the login's expiry found nothing
+// out, and when one last did, or is empty.
+func expiryNote(st app.State) string {
+	e := st.LoginExpiry
+	if e == nil || (e.Status != expiry.StatusUnknown && e.Status != expiry.StatusNoDate) {
+		return ""
+	}
+	if at := parseTime(st.Checks[app.AboutExpiry].OKAt); !at.IsZero() {
+		return fill(text(st, "expiry_unknown_since"), "time", formatTime(at, st.DateLocale))
+	}
+	return text(st, "expiry_unknown")
+}
+
+// resetNote adds to note, which says what is known about a reset of the
+// limits, that looking for one has failed since, if it has.
+func resetNote(st app.State, note string) string {
+	c := st.Checks[app.AboutResetCheck]
+	if c.FailingSince == "" {
+		return note
+	}
+	switch note {
+	case text(st, "reset_checking"):
+		return note
+	case "", text(st, "reset_unsure"):
+		if at := parseTime(c.OKAt); !at.IsZero() {
+			return fill(text(st, "reset_unsure_since"), "time", formatTime(at, st.DateLocale))
+		}
+		return text(st, "reset_unsure")
+	}
+	return note + " " + text(st, "reset_since_failing")
 }
 
 // remaining says how long until a reset, roughly: days and hours, hours and

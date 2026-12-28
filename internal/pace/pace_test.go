@@ -280,3 +280,29 @@ func TestOrdinaryResetIsNotADrop(t *testing.T) {
 		t.Errorf("note %q basis %q projected %v", l.Note, l.ProjectionBasis, l.ProjectedAtResetPct)
 	}
 }
+
+// A reading understood in part is the latest: its percentages are current,
+// and only the limit without a reset time has no pace.
+func TestPartialReading(t *testing.T) {
+	now := time.Date(2026, 12, 28, 8, 5, 0, 0, time.UTC)
+	reset := now.Add(2 * time.Hour).Format(time.RFC3339)
+	record := func(at time.Time, week usage.NormLimit, err *usage.Error) usage.Record {
+		week.Label = "Current week (all models)"
+		return usage.Record{At: at.Format(time.RFC3339), OK: err == nil, Error: err, Norm: &usage.Norm{Limits: []usage.NormLimit{
+			{Label: "Current session", UsedPct: 18, ResetsAt: &reset}, week}}}
+	}
+	rep := Build([]usage.Record{
+		record(now.Add(-10*time.Minute), usage.NormLimit{UsedPct: 60, ResetsAt: &reset}, nil),
+		record(now.Add(-time.Minute), usage.NormLimit{UsedPct: 1, ResetText: "Jan 4, 2027, 5pm"},
+			&usage.Error{Stage: usage.StageNormalize, Reason: usage.ReasonUnexpectedFormat, Detail: "x"}),
+	}, Options{Now: now, Loc: time.UTC})
+	if rep.Status != "partial" || rep.LastError == "" || rep.MayBeOld || len(rep.Limits) != 2 {
+		t.Fatalf("%+v", rep)
+	}
+	if l := rep.Limits[1]; l.UsedPct != 1 || l.ResetText == "" || l.HoursLeft != nil || l.ProjectedAtResetPct != nil {
+		t.Errorf("%+v", l)
+	}
+	if rep.Limits[0].HoursLeft == nil || !strings.Contains(strings.Join(rep.Summary, "\n"), "could not be read") {
+		t.Errorf("%+v", rep)
+	}
+}

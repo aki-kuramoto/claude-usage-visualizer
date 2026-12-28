@@ -37,6 +37,8 @@ const (
 	StatusLoggedOut Status = "logged_out"
 	// StatusUnknown: the screen did not settle into anything recognisable.
 	StatusUnknown Status = "unknown"
+	// StatusNoDate: claude answered that it knows no date.
+	StatusNoDate Status = "no_date"
 	// StatusUnsupported: this OS has no pseudo terminal support here yet.
 	StatusUnsupported Status = "unsupported"
 )

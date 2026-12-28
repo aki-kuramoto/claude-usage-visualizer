@@ -29,10 +29,12 @@ type Report struct {
 	// Now is the time the report was made, with the local offset.
 	Now string `json:"now"`
 	// Status is "ok" when the latest reading succeeded, "failed" when it
-	// did not (the limits are then from the last reading that did), or
+	// did not (the limits are then from the last reading that did),
+	// "partial" when it was understood only in part (the limits are current,
+	// but something is missing from them; LastError says what), or
 	// "no_data" when nothing has been read yet.
 	Status string `json:"status"`
-	// LastError says why the latest reading failed.
+	// LastError says why the latest reading failed, wholly or in part.
 	LastError string `json:"last_error,omitempty"`
 	// ReadAt is when the values below were read, and AgeSeconds how long
 	// ago that was.
@@ -57,8 +59,10 @@ type Limit struct {
 	RemainingPct int    `json:"remaining_pct"`
 	// ResetsAt is when the limit resets (local offset); HoursLeft is the
 	// time until then. Both are absent while a five-hour period has not
-	// begun (it begins with the next use).
+	// begun (it begins with the next use), and when the reset time could not
+	// be read: ResetText then has it as Claude Code printed it.
 	ResetsAt    string   `json:"resets_at,omitempty"`
+	ResetText   string   `json:"reset_text,omitempty"`
 	HoursLeft   *float64 `json:"hours_left,omitempty"`
 	WindowHours float64  `json:"window_hours"`
 
@@ -130,7 +134,7 @@ func Build(records []usage.Record, o Options) Report {
 	for i := range records {
 		r := &records[i]
 		latest = r
-		if r.OK && r.Norm != nil {
+		if r.Norm != nil {
 			latestOK = r
 		}
 	}
@@ -144,6 +148,11 @@ func Build(records []usage.Record, o Options) Report {
 		return rep
 	case latest != latestOK:
 		rep.Status = "failed"
+		if latest.Error != nil {
+			rep.LastError = fmt.Sprintf("%s / %s: %s", latest.Error.Stage, latest.Error.Reason, latest.Error.Detail)
+		}
+	case !latest.OK:
+		rep.Status = "partial"
 		if latest.Error != nil {
 			rep.LastError = fmt.Sprintf("%s / %s: %s", latest.Error.Stage, latest.Error.Reason, latest.Error.Detail)
 		}
@@ -220,7 +229,7 @@ func readingOf(r *usage.Record) reading {
 func readingsOf(records []usage.Record) []reading {
 	var out []reading
 	for i := range records {
-		if records[i].OK && records[i].Norm != nil {
+		if records[i].Norm != nil {
 			out = append(out, readingOf(&records[i]))
 		}
 	}
@@ -295,7 +304,7 @@ func build(nl usage.NormLimit, now reading, history []reading, o Options) Limit 
 	window := usage.WindowOf(nl.Label)
 	l := Limit{
 		Label: nl.Label, UsedPct: nl.UsedPct, RemainingPct: max(0, 100-nl.UsedPct),
-		WindowHours: window.Hours(),
+		WindowHours: window.Hours(), ResetText: nl.ResetText,
 	}
 	if r1, ok := recentRate(history, nl.Label, now, time.Hour); ok {
 		l.RecentPctPerHour1h = round(r1, 2)
@@ -395,7 +404,9 @@ func summarize(rep Report, o Options) []string {
 	for _, l := range rep.Limits {
 		s := fmt.Sprintf("%s: %d%% used", l.Label, l.UsedPct)
 		if l.HoursLeft == nil {
-			if l.WindowHours > 0 && l.WindowHours < 24 {
+			if l.ResetText != "" {
+				s += fmt.Sprintf("; its reset time could not be read (%q), so nothing can be said about the pace.", l.ResetText)
+			} else if l.WindowHours > 0 && l.WindowHours < 24 {
 				s += "; its five-hour period begins with the next use."
 			} else {
 				s += "."
@@ -517,7 +528,7 @@ func LoadRecords(dir string, now time.Time) ([]usage.Record, error) {
 			continue
 		}
 		if t.Before(since) {
-			if r.OK {
+			if r.Norm != nil {
 				lastOKBefore = i
 			}
 			continue
@@ -532,7 +543,7 @@ func LoadRecords(dir string, now time.Time) ([]usage.Record, error) {
 
 func hasOK(recs []usage.Record) bool {
 	for _, r := range recs {
-		if r.OK {
+		if r.Norm != nil {
 			return true
 		}
 	}

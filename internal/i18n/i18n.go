@@ -188,6 +188,18 @@ var table = map[Lang]map[string]string{
 		"reset_by_hand":      "アプリからは押せませんでした。リセットは使っていません。このページで直接押してください。",
 		"reset_unclear":      "リセットを使えたかどうかを確かめられませんでした。このページで確かめてください。",
 		"reset_load_failed":  "ページを読み込めませんでした。",
+
+		"partial_title":             "使用量の一部を読み取れませんでした",
+		"reset_unreadable":          "リセット {text} (読み取れない形式)",
+		"notify_failing_body":       "使用量を取得できない状態が続いています。",
+		"notify_login_expiry_title": "ログインの期限を確かめられていません",
+		"notify_login_expiry_body":  "1 日以上、確かめられていません。期限が近づいても知らせられません。",
+		"notify_reset_check_title":  "使えるリセットを確認できていません",
+		"notify_reset_check_body":   "1 日以上、確認できていません。使えるリセットがあっても知らせられません。",
+		"expiry_unknown":            "ログインの期限を確かめられていません。",
+		"expiry_unknown_since":      "ログインの期限を確かめられていません (最後に確かめたのは {time})。",
+		"reset_unsure_since":        "使えるリセットがあるかを確認できていません (最後に確認できたのは {time})。",
+		"reset_since_failing":       "そのあとは確認できていません。",
 	},
 	English: {
 		"window_title":    "Claude Code usage",
@@ -314,6 +326,18 @@ var table = map[Lang]map[string]string{
 		"reset_by_hand":      "The app couldn't press the button, and has not used the reset. Press it on this page yourself.",
 		"reset_unclear":      "Couldn't tell whether the reset was used. Check on this page.",
 		"reset_load_failed":  "The page couldn't be loaded.",
+
+		"partial_title":             "Part of the usage couldn't be read",
+		"reset_unreadable":          "Resets {text} (a form the app can't read)",
+		"notify_failing_body":       "Reading the usage keeps failing.",
+		"notify_login_expiry_title": "Can't check when the login expires",
+		"notify_login_expiry_body":  "The check has failed for a day or more, so the app can't tell you when the expiry is near.",
+		"notify_reset_check_title":  "Can't check for a reset",
+		"notify_reset_check_body":   "The check has failed for a day or more, so the app can't tell you when there is a reset to use.",
+		"expiry_unknown":            "Couldn't check when the login expires.",
+		"expiry_unknown_since":      "Couldn't check when the login expires (last checked at {time}).",
+		"reset_unsure_since":        "Couldn't tell whether there is a reset to use (last checked at {time}).",
+		"reset_since_failing":       "Checks since then have failed.",
 	},
 }
 

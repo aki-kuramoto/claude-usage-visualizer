@@ -37,5 +37,9 @@ func (p Paths) Days() string { return filepath.Join(p.Base, "days.setay") }
 // WarmUp is where the planned warm-up prompt is kept (see package warmup).
 func (p Paths) WarmUp() string { return filepath.Join(p.Base, "warm-up.json") }
 
+// Checks is where how the checks besides the usage went is kept (see
+// app.Check).
+func (p Paths) Checks() string { return filepath.Join(p.Base, "checks.json") }
+
 // Settings is the settings file.
 func (p Paths) Settings() string { return filepath.Join(p.Base, "settings.setay") }

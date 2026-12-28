@@ -3,6 +3,7 @@ package usage
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,7 +137,7 @@ func TestFromTextKeepsRawWhenNormalizeFails(t *testing.T) {
 	text := "You are currently using your subscription to power your Claude Code usage\n\n" +
 		"Current session: 35% used · resets Oct 15 at 2:20pm\n"
 	rec := FromText("id", MethodStreamJSONResident, at, text)
-	if rec.OK || rec.Raw == nil || rec.Norm != nil || rec.Error == nil {
+	if rec.OK || rec.Raw == nil || rec.Norm == nil || rec.Error == nil {
 		t.Fatalf("got %+v", rec)
 	}
 	if rec.Error.Stage != StageNormalize || rec.Error.Reason != ReasonNoTimeZone {
@@ -202,5 +203,27 @@ func TestFormatAtKeepsOffset(t *testing.T) {
 	time.Local = time.UTC
 	if got := FormatAt(time.Date(2026, 10, 15, 9, 30, 0, 0, time.UTC)); got != "2026-10-15T09:30:00Z" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// What cannot be converted leaves the rest as it is.
+func TestFromTextKeepsWhatItCanRead(t *testing.T) {
+	at := time.Date(2026, 12, 28, 8, 3, 0, 0, time.UTC)
+	rec := FromText("id", MethodStreamJSONResident, at, "You are currently using your subscription to power your Claude Code usage\n\n"+
+		"Current session: 18% used · resets Dec 28 at 7:30pm (Asia/Tokyo)\n"+
+		"Current week (all models): 1% used · resets the week after next (Asia/Tokyo)\n")
+	if rec.OK || rec.Error == nil || rec.Error.Reason != ReasonUnexpectedFormat || !strings.Contains(rec.Error.Detail, "the week after next") {
+		t.Fatalf("%+v, error %+v", rec, rec.Error)
+	}
+	l := rec.Norm.Limits
+	if len(l) != 2 || l[0].UsedPct != 18 || l[0].ResetsAt == nil || *l[0].ResetsAt != "2026-12-28T10:30:00Z" || l[0].ResetText != "" ||
+		l[1].UsedPct != 1 || l[1].ResetsAt != nil || l[1].ResetText != "the week after next (Asia/Tokyo)" {
+		t.Errorf("%+v", l)
+	}
+
+	// A new kind of first line does not hide the limits either.
+	rec = FromText("id", MethodStreamJSONResident, at, "You are currently using something new\n\nCurrent session: 18% used\n")
+	if rec.OK || rec.Error == nil || rec.Norm == nil || rec.Norm.Source != nil || len(rec.Norm.Limits) != 1 {
+		t.Errorf("%+v", rec)
 	}
 }

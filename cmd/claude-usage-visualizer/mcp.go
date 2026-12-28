@@ -29,14 +29,14 @@ Call get_usage before deciding to hold back work because of usage. A high percen
 const getUsageDescription = `Returns the latest plan usage read by claude-usage-visualizer, with figures for deciding how much work the limits allow.
 
 For each limit (label as Claude Code prints it: "Current session" is the five-hour limit, "Current week (all models)" and "Current week (<model>)" the weekly ones):
-- used_pct, remaining_pct; resets_at and hours_left (absent while a five-hour period has not begun; it begins with the next use).
+- used_pct, remaining_pct; resets_at and hours_left (absent while a five-hour period has not begun; it begins with the next use). reset_text instead: the reset time as printed, when it could not be read.
 - elapsed_pct: the share of the period passed by the clock. elapsed_by_usage_days_pct and elapsed_by_days_ahead_pct: the same weighted by the days the user works with Claude (days.setay), counting the days so far, or judged by the days still ahead.
 - pace: used compared with each elapsed measure, as a ratio (used / elapsed; above 1 means ahead of an even pace) and a difference in points (used - elapsed).
 - budget_pct_per_hour: the rate that uses up exactly what is left by the reset. budget_pct_per_heaviest_day_hour: the same over the weighted hours ahead, i.e. what an hour of the busiest kind of day may use.
 - recent_pct_per_hour_1h / _3h: the actual rate of use over the last hour / three hours.
 - projected_at_reset_pct, runs_out_before_reset, runs_out_at: where the limit ends up by the reset at the rate named by projection_basis. note says why there is no projection (as right after a limit was reset by hand, before an hour of readings).
 
-Also: status ("ok", "failed": the latest reading failed and these are the last values read, "no_data"), read_at and age_seconds, may_be_old with old_because, tightest (the limit projected to end up highest), and summary (the same in plain sentences).
+Also: status ("ok", "failed": the latest reading failed and these are the last values read, "partial": the values are current but some could not be read, see last_error, "no_data"), read_at and age_seconds, may_be_old with old_because, tightest (the limit projected to end up highest), and summary (the same in plain sentences).
 
 How to read it: compare the recent rate with budget_pct_per_hour, or look at projected_at_reset_pct. A limit at 90% that resets in two hours, used at one point an hour, has room to spare; one at 40% with three days left, used at three points an hour, does not. The tightest limit is the one that matters.`
 

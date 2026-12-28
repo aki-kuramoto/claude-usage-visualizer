@@ -50,6 +50,9 @@ const (
 	StatusPending Status = "pending"
 	// StatusOK: the latest reading succeeded.
 	StatusOK Status = "ok"
+	// StatusPartial: the latest reading was understood only in part. Limits
+	// hold what was, which is current; Error says what was not.
+	StatusPartial Status = "partial"
 	// StatusFailed: the latest reading failed. Limits still hold the last
 	// successful values, which must not be shown as current.
 	StatusFailed Status = "failed"
@@ -61,6 +64,9 @@ type Limit struct {
 	UsedPct int    `json:"used_pct"`
 	// ResetsAt is RFC 3339 in UTC, or empty when there is no reset time.
 	ResetsAt string `json:"resets_at"`
+	// ResetText is the reset time as Claude Code printed it, when there is
+	// one that could not be read.
+	ResetText string `json:"reset_text"`
 	// WindowSeconds is the length of the period that ends at ResetsAt, or
 	// zero when it is not known. The display places the time marker with it:
 	// the period runs from ResetsAt minus WindowSeconds to ResetsAt.
@@ -131,7 +137,7 @@ func ticks(resetAt string, window time.Duration, loc *time.Location) (calendar, 
 func placeTicks(l *Limit, now time.Time, loc *time.Location) {
 	window := time.Duration(l.WindowSeconds) * time.Second
 	reset := l.ResetsAt
-	if reset == "" && window > 0 {
+	if reset == "" && l.ResetText == "" && window > 0 {
 		l.NotStarted = true
 		reset = now.Add(window).UTC().Format(time.RFC3339)
 	}
@@ -172,7 +178,7 @@ type State struct {
 	Fetching bool    `json:"fetching"`
 	Limits   []Limit `json:"limits"`
 	// LastSuccessAt and LastAttemptAt are RFC 3339 with the local offset,
-	// or empty.
+	// or empty. LastSuccessAt is when Limits were read.
 	LastSuccessAt string `json:"last_success_at"`
 	LastAttemptAt string `json:"last_attempt_at"`
 	// Error is a short description of the latest failure; ErrorStage and
@@ -196,6 +202,12 @@ type State struct {
 	// ExpiryChecking is true while the login's expiry is being looked at,
 	// so that the window can say so on its button for looking again.
 	ExpiryChecking bool `json:"expiry_checking"`
+
+	// Alerts is what the user should be told about outside the window too:
+	// a badge while there is any, and a notification once for each ID.
+	Alerts []Alert `json:"alerts"`
+	// Checks is how the checks besides the usage go, by what they are about.
+	Checks map[string]Check `json:"checks"`
 
 	// Lang is the language the window speaks, decided from the setting and
 	// the OS's preferred languages; Strings is its text (see package i18n)
@@ -234,6 +246,12 @@ type Controller struct {
 	warmingUp        bool            // a warm-up prompt is being sent
 	lastWarmUp       warmup.Decision // the latest warm-up decision logged
 
+	watch      readingWatch           // the failures since the last successful reading
+	alerts     map[string]activeAlert // by what they are about
+	lastAlert  int                    // the latest alert's ID
+	checks     map[string]Check
+	periodEnds time.Time // when the five-hour period ends, by the latest reset time that could be read
+
 	expiryTriggers chan string
 	lastExpiry     time.Time // when the latest look at the expiry ended
 	loginWatch     int       // counts the watches for the login to finish; only the latest goes on
@@ -261,6 +279,8 @@ func New(p paths.Paths, log *oplog.Log, s settings.Settings, publish func(State)
 		triggers:       make(chan string, 8),
 		expiryTriggers: make(chan string, 1),
 		settings:       make(chan settings.Settings, 1),
+		alerts:         map[string]activeAlert{},
+		checks:         loadChecks(p.Checks()),
 		state: State{
 			Status: StatusPending, Limits: []Limit{}, Settings: s,
 			SettingsPath: p.Settings(), LogsDir: p.Logs(), DaysPath: p.Days(),
@@ -284,6 +304,11 @@ func (c *Controller) State() State {
 	st := c.state
 	st.Lang = i18n.Resolve(st.Settings.Language, c.preferred)
 	st.Strings = i18n.Strings(st.Lang)
+	st.Alerts = alertList(c.alerts, st.Strings)
+	st.Checks = map[string]Check{}
+	for k, v := range c.checks {
+		st.Checks[k] = v
+	}
 	st.Limits = append([]Limit(nil), st.Limits...)
 	for i := range st.Limits {
 		st.Limits[i].Short = shortLabel(st.Limits[i].Label, st.Strings)
@@ -335,13 +360,18 @@ func (c *Controller) NoteWindow(what string) {
 }
 
 // NoteReset logs a step of pressing the reset button on claude.ai, and what
-// went wrong in it, if anything.
+// went wrong in it, if anything. From the steps that end a look at the page it
+// also keeps whether looking for a reset still works.
 func (c *Controller) NoteReset(what string, err error) {
 	data := map[string]any{"what": what}
 	if err != nil {
 		data["error"] = err.Error()
 	}
 	c.log.Add(oplog.KindReset, "", data)
+	if o, ok := resetOutcome(what); ok {
+		c.noteCheck(AboutResetCheck, o, time.Now())
+		c.publishState()
+	}
 }
 
 // NotePower logs that the machine went to sleep or woke, and reads usage
@@ -632,7 +662,7 @@ func (c *Controller) applySettings(s settings.Settings) {
 	c.publishState()
 }
 
-// fetch makes one reading and reports whether it succeeded.
+// fetch makes one reading and reports whether it succeeded in full.
 func (c *Controller) fetch(reason string) bool {
 	at := time.Now()
 	id := uuidv7.NewAt(at)
@@ -721,18 +751,30 @@ func (c *Controller) fetch(reason string) bool {
 	c.state.Fetching = false
 	c.state.LastAttemptAt = rec.At
 	c.loggedOut = loggedOut
-	if rec.OK {
+	if rec.Norm != nil {
 		c.state.Status = StatusOK
 		c.state.LastSuccessAt = rec.At
-		c.state.Error, c.state.ErrorStage, c.state.ErrorReason, c.state.ErrorKind = "", "", "", ""
 		c.state.Limits = limitsOf(rec.Norm)
+		c.notePeriod(rec.Norm)
+	}
+	if rec.OK {
+		c.state.Error, c.state.ErrorStage, c.state.ErrorReason, c.state.ErrorKind = "", "", "", ""
+		c.watch = readingWatch{}
 	} else {
 		c.state.Status = StatusFailed
+		kind := kindOf(rec.Error.Reason)
+		if rec.Norm != nil {
+			c.state.Status = StatusPartial
+			kind = kindPartial
+		}
+		c.watch.failed(kind, at, reason == "wake")
 		c.state.Error = describe(rec.Error)
 		c.state.ErrorStage, c.state.ErrorReason = string(rec.Error.Stage), string(rec.Error.Reason)
 		c.state.ErrorKind = kindOf(rec.Error.Reason)
 	}
+	watch := c.watch
 	c.mu.Unlock()
+	c.setAlert(AboutReading, watch.alert, watch.kind)
 	c.publishState()
 	return rec.OK
 }
@@ -850,7 +892,26 @@ func (c *Controller) periodRunning(now time.Time) (time.Time, bool) {
 			return t, true
 		}
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.periodEnds.After(now) {
+		return c.periodEnds, true
+	}
 	return time.Time{}, false
+}
+
+// notePeriod keeps when the five-hour period ends, for readings whose reset
+// time cannot be read. The caller holds the lock.
+func (c *Controller) notePeriod(n *usage.Norm) {
+	for _, l := range n.Limits {
+		if usage.WindowOf(l.Label) != warmup.Period || l.ResetText != "" {
+			continue
+		}
+		c.periodEnds = time.Time{}
+		if l.ResetsAt != nil {
+			c.periodEnds, _ = time.Parse(time.RFC3339, *l.ResetsAt)
+		}
+	}
 }
 
 // sendWarmUp sends the minimal prompt and logs what it cost. Only when the
@@ -938,7 +999,7 @@ func limitsOf(n *usage.Norm) []Limit {
 		return out
 	}
 	for _, l := range n.Limits {
-		v := Limit{Label: l.Label, UsedPct: l.UsedPct, WindowSeconds: int64(windowOf(l.Label) / time.Second)}
+		v := Limit{Label: l.Label, UsedPct: l.UsedPct, ResetText: l.ResetText, WindowSeconds: int64(windowOf(l.Label) / time.Second)}
 		if l.ResetsAt != nil {
 			v.ResetsAt = *l.ResetsAt
 		}
@@ -1030,6 +1091,7 @@ func (c *Controller) runExpiry(ctx context.Context) {
 // Claude Code too old for that has its interactive screen read.
 func (c *Controller) checkExpiry(ctx context.Context, reason string) expiry.Status {
 	if !c.State().Settings.LoginExpiryCheck {
+		c.noteCheck(AboutExpiry, checkNone, time.Now())
 		c.setExpiry(nil)
 		return ""
 	}
@@ -1064,6 +1126,8 @@ func (c *Controller) checkExpiry(ctx context.Context, reason string) expiry.Stat
 	c.log.Add(oplog.KindLoginExpiry, "", map[string]any{
 		"reason": reason, "result": r, "duration_ms": time.Since(start).Milliseconds(),
 	})
+	known := c.State().Checks[AboutExpiry].OKAt != ""
+	c.noteCheck(AboutExpiry, expiryOutcome(r.Status, known), time.Now())
 	c.setExpiry(&LoginExpiry{Status: r.Status, DaysLeft: r.DaysLeft, CheckedAt: FormatTime(time.Now()), Source: r.Source})
 	return r.Status
 }

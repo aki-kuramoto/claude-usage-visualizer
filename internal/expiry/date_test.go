@@ -22,7 +22,7 @@ func TestFromDate(t *testing.T) {
 		{"the last day", date, "2026-12-31T12:00:00Z", StatusDays, 1},
 		{"may end at any time", date, "2027-01-02T00:00:00Z", StatusDays, 0},
 		{"past the date", date, "2027-01-10T00:00:00Z", StatusDays, 0},
-		{"no date known", `null`, "2026-12-28T00:00:00Z", StatusUnknown, 0},
+		{"no date known", `null`, "2026-12-28T00:00:00Z", StatusNoDate, 0},
 		{"not a time", `"soon"`, "2026-12-28T00:00:00Z", StatusUnknown, 0},
 		{"another type", `12`, "2026-12-28T00:00:00Z", StatusUnknown, 0},
 	}
@@ -36,7 +36,7 @@ func TestFromDate(t *testing.T) {
 			t.Errorf("%s: got %+v, want %s, %d days", tt.name, r, tt.status, tt.days)
 		}
 		// Why it is unknown has to be in the log.
-		if (r.Status == StatusUnknown) != (r.Excerpt != "") {
+		if (r.Status == StatusUnknown || r.Status == StatusNoDate) != (r.Excerpt != "") {
 			t.Errorf("%s: excerpt %q", tt.name, r.Excerpt)
 		}
 	}

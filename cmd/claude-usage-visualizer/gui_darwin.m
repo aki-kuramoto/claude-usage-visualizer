@@ -624,9 +624,8 @@ typedef NS_ENUM(NSInteger, CUVBoxKind) { CUVBoxClose, CUVBoxShade, CUVBoxMinimiz
 @property(nonatomic, strong) NSPopUpButton *closePopup;
 @property(nonatomic, strong) NSTextField *settingsError;
 @property(nonatomic, strong) NSTextField *settingsInfo;
-// notifiedLoggedOut is set once the "not logged in" notification has been
-// shown, so that it is shown once for each time the login is lost.
-@property(nonatomic) BOOL notifiedLoggedOut;
+// notifiedAlert is the ID of the latest alert a notification was shown for.
+@property(nonatomic) NSInteger notifiedAlert;
 // compact is whether the compact view (one line of text) is shown. It starts
 // as the start_compact setting says, once the first state arrives.
 @property(nonatomic) BOOL compact;
@@ -1258,7 +1257,12 @@ static CUVAppDelegate *delegate;
             stringByAppendingString:fetchingNote];
         [self addFullWidth:makeLabel(when, 12, [NSColor secondaryLabelColor], NO) spacingAfter:-1];
     }
-    if (failed && [s[@"error"] length] > 0) {
+    BOOL partial = [status isEqualToString:@"partial"];
+    if (partial) {
+        [self addFullWidth:makeLabel([self T:@"partial_title"], 12, [NSColor systemOrangeColor], YES) spacingAfter:-1];
+        [self addFullWidth:makeLabel([self T:@"err_format_body"], 12, [NSColor labelColor], NO) spacingAfter:-1];
+    }
+    if ((failed || partial) && [s[@"error"] length] > 0) {
         [self addFullWidth:makeLabel(s[@"error"], 11, [NSColor tertiaryLabelColor], NO) spacingAfter:-1];
     }
     // The login's expiry, when the check found something to say.
@@ -1280,6 +1284,13 @@ static CUVAppDelegate *delegate;
     } else if ([exp[@"status"] isEqualToString:@"trust_needed"]) {
         [self addFullWidth:makeLabel([self T:@"expiry_trust"], 11, [NSColor secondaryLabelColor], NO) spacingAfter:-1];
         [self.stack addArrangedSubview:[NSButton buttonWithTitle:[self T:@"trust_button"] target:self action:@selector(openTrust:)]];
+    }
+
+    char *expiryText = goExpiryNote();
+    NSString *expiryNote = [NSString stringWithUTF8String:expiryText] ?: @"";
+    free(expiryText);
+    if (expiryNote.length > 0) {
+        [self addFullWidth:makeLabel(expiryNote, 11, [NSColor secondaryLabelColor], NO) spacingAfter:-1];
     }
 
     char *daysErr = goDaysError();
@@ -1341,7 +1352,12 @@ static CUVAppDelegate *delegate;
         [self addFullWidth:bar spacingAfter:2];
 
         NSMutableArray<NSString *> *parts = [NSMutableArray array];
-        [parts addObject:reset ? fill([self T:@"resets_at"], @"time", formatTime(reset, locale)) : [self T:@"no_reset"]];
+        NSString *resetText = [l[@"reset_text"] isKindOfClass:[NSString class]] ? l[@"reset_text"] : @"";
+        if (resetText.length > 0) {
+            [parts addObject:fill([self T:@"reset_unreadable"], @"text", resetText)];
+        } else {
+            [parts addObject:reset ? fill([self T:@"resets_at"], @"time", formatTime(reset, locale)) : [self T:@"no_reset"]];
+        }
         if (reset && left > 0) {
             [parts addObject:[self remaining:left]];
         }
@@ -1359,7 +1375,9 @@ static CUVAppDelegate *delegate;
     }
 
     // What is known about a reset of the limits.
-    NSString *note = [self resetNote];
+    char *noteText = goResetNote((char *)[self resetNote].UTF8String);
+    NSString *note = [NSString stringWithUTF8String:noteText] ?: @"";
+    free(noteText);
     if (note.length > 0) {
         [self addFullWidth:makeLabel(note, 12, [NSColor secondaryLabelColor], NO) spacingAfter:-1];
     }
@@ -1439,19 +1457,21 @@ static CUVAppDelegate *delegate;
     return YES;
 }
 
-// updateAttention says "not logged in" outside the window too, whichever
-// view is shown: a badge on the Dock icon, and a notification once each time
-// the login is lost. Not being logged in needs the user.
+// updateAttention tells the state's alerts outside the window too, whichever
+// view is shown: a badge on the Dock icon while there is any, and a
+// notification once for each.
 - (void)updateAttention {
-    NSString *status = self.state[@"status"] ?: @"pending";
-    BOOL loggedOut = [status isEqualToString:@"failed"] && [self.state[@"error_kind"] isEqualToString:@"not_logged_in"];
-    NSApp.dockTile.badgeLabel = loggedOut ? @"!" : nil;
-    if (loggedOut && !self.notifiedLoggedOut) {
-        self.notifiedLoggedOut = YES;
-        [self notify:[self T:@"notify_logged_out_title"] body:[self T:@"notify_logged_out_body"]];
-    } else if (!loggedOut && ![status isEqualToString:@"pending"]) {
-        self.notifiedLoggedOut = NO;
+    NSArray *alerts = [self.state[@"alerts"] isKindOfClass:[NSArray class]] ? self.state[@"alerts"] : @[];
+    NSApp.dockTile.badgeLabel = alerts.count > 0 ? @"!" : nil;
+    NSInteger latest = self.notifiedAlert;
+    for (NSDictionary *a in alerts) {
+        NSInteger alertID = [a[@"id"] integerValue];
+        if (alertID > self.notifiedAlert) {
+            [self notify:a[@"title"] body:a[@"body"] identifier:a[@"what"]];
+            latest = MAX(latest, alertID);
+        }
     }
+    self.notifiedAlert = latest;
 }
 
 
@@ -1482,8 +1502,9 @@ static CUVAppDelegate *delegate;
 
 // notify shows a macOS notification. It needs the application to be a
 // bundle (a bare executable has no identity to notify under), and the user's
-// permission, which macOS asks for the first time.
-- (void)notify:(NSString *)title body:(NSString *)body {
+// permission, which macOS asks for the first time. A later notification with
+// the same identifier replaces the earlier one.
+- (void)notify:(NSString *)title body:(NSString *)body identifier:(NSString *)identifier {
     if (![[NSBundle mainBundle] bundleIdentifier]) {
         return;
     }
@@ -1497,7 +1518,7 @@ static CUVAppDelegate *delegate;
                               UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
                               content.title = title;
                               content.body = body;
-                              UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:@"logged-out"
+                              UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:identifier
                                                                                                 content:content
                                                                                                 trigger:nil];
                               [center addNotificationRequest:req withCompletionHandler:nil];

@@ -110,14 +110,14 @@ type gui struct {
 
 	contentBrush uintptr
 
-	tray              bool
-	trayIcon          windows.Handle
-	trayBadge         bool
-	taskbarCreated    uint32
-	showMessage       uint32 // sent by a second copy started for the same directory
-	notifiedLoggedOut bool
-	windowIconSmall   windows.Handle
-	windowIconBig     windows.Handle
+	tray            bool
+	trayIcon        windows.Handle
+	trayBadge       bool
+	taskbarCreated  uint32
+	showMessage     uint32 // sent by a second copy started for the same directory
+	notifiedAlert   int    // the ID of the latest alert a notification was shown for
+	windowIconSmall windows.Handle
+	windowIconBig   windows.Handle
 
 	settings *settingsWindow
 	reset    *resetPage // the window with claude.ai's usage page
@@ -994,21 +994,22 @@ func (g *gui) toggleCompact() {
 
 // --- attention: the tray icon's badge and the notification ---------------------
 
-// updateAttention says "not logged in" outside the window too, whichever
-// view is shown: a badge on the tray icon, and a notification once each time
-// the login is lost. Not being logged in needs the user.
+// updateAttention tells the state's alerts outside the window too, whichever
+// view is shown: a badge on the tray icon while there is any, and a
+// notification once for each.
 func (g *gui) updateAttention() {
-	out := loggedOut(g.state)
-	if out != g.trayBadge {
-		g.trayBadge = out
+	if badge := len(g.state.Alerts) > 0; badge != g.trayBadge {
+		g.trayBadge = badge
 		g.updateTrayIcon()
 	}
-	if out && !g.notifiedLoggedOut {
-		g.notifiedLoggedOut = true
-		g.notify(g.T("notify_logged_out_title"), g.T("notify_logged_out_body"))
-	} else if !out && g.state.Status != "" && g.state.Status != app.StatusPending {
-		g.notifiedLoggedOut = false
+	latest := g.notifiedAlert
+	for _, a := range g.state.Alerts {
+		if a.ID > g.notifiedAlert {
+			g.notify(a.Title, a.Body)
+			latest = max(latest, a.ID)
+		}
 	}
+	g.notifiedAlert = latest
 }
 
 // --- window position ------------------------------------------------------------

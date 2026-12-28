@@ -44,6 +44,7 @@ const (
 	KindDaysMoved      Kind = "days_moved"   // past entries were moved to past_days
 	KindWarmUp         Kind = "warm_up"      // the warm-up prompt was planned, held back or sent
 	KindReset          Kind = "reset"        // the button for claude.ai's reset button was pressed, and how it went
+	KindAlert          Kind = "alert"        // the user is told of something wrong with a badge and a notification, or it is over
 	KindError          Kind = "error"        // anything else that went wrong
 )
 

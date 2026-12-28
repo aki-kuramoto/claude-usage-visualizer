@@ -15,8 +15,9 @@ const FormatVersion = 1
 // Record is one line of the usage record.
 //
 // Raw, Norm and Error are each nil when there is nothing to put in them: a
-// reading that failed before any text arrived has only Error, and one whose
-// text could be cut up but not converted has Raw and Error.
+// reading that failed before any text arrived has only Error. One whose text
+// could be cut up but only partly converted has all three: Norm then holds
+// what could be converted, and OK is false.
 type Record struct {
 	V     int    `json:"v"`
 	ID    string `json:"id"`
@@ -59,8 +60,10 @@ type NormLimit struct {
 	Label   string `json:"label"`
 	UsedPct int    `json:"used_pct"`
 	// ResetsAt is RFC 3339 in UTC, or nil when the raw line had no reset
-	// time.
+	// time, or one that could not be converted.
 	ResetsAt *string `json:"resets_at"`
+	// ResetText is the reset time as printed when it could not be converted.
+	ResetText string `json:"reset_text,omitempty"`
 }
 
 // Source says what is paying for the usage.
@@ -129,11 +132,8 @@ func FromText(id string, m Method, at time.Time, text string) Record {
 	}
 	rec.Raw = raw
 	norm, err := Normalize(raw, at)
-	if err != nil {
-		rec.Error = err
-		return rec
-	}
 	rec.Norm = norm
-	rec.OK = true
+	rec.Error = err
+	rec.OK = err == nil
 	return rec
 }

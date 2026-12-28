@@ -63,34 +63,51 @@ var resetTime = regexp.MustCompile(`^(?:([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?(
 // Normalize converts the pieces into fixed forms. at is when the text was
 // read; most reset times carry no year, and some carry no date, so these are
 // taken from the reading time.
+//
+// What cannot be converted does not take the rest with it: the result has
+// everything else, and the error is about the first such piece. The result is
+// nil only when no limit is left.
 func Normalize(raw *Raw, at time.Time) (*Norm, *Error) {
+	var first *Error
+	failed := func(err *Error) {
+		if first == nil {
+			first = err
+		}
+	}
 	norm := &Norm{Limits: make([]NormLimit, 0, len(raw.Limits))}
 	if raw.Source != nil {
 		src, err := normalizeSource(*raw.Source)
 		if err != nil {
-			return nil, err
+			failed(err)
+		} else {
+			norm.Source = &src
 		}
-		norm.Source = &src
 	}
 	for _, l := range raw.Limits {
 		pct, convErr := strconv.Atoi(strings.TrimSuffix(l.Usage, "% used"))
 		if convErr != nil {
-			return nil, &Error{Stage: StageNormalize, Reason: ReasonUnexpectedFormat,
-				Detail: fmt.Sprintf("usage of %q: %q", l.Label, l.Usage)}
+			failed(&Error{Stage: StageNormalize, Reason: ReasonUnexpectedFormat,
+				Detail: fmt.Sprintf("usage of %q: %q", l.Label, l.Usage)})
+			continue
 		}
 		n := NormLimit{Label: l.Label, UsedPct: pct}
 		if l.ResetsAt != nil {
 			t, err := normalizeReset(*l.ResetsAt, at)
 			if err != nil {
 				err.Detail = fmt.Sprintf("reset of %q: %s", l.Label, err.Detail)
-				return nil, err
+				failed(err)
+				n.ResetText = *l.ResetsAt
+			} else {
+				s := t.UTC().Format(time.RFC3339)
+				n.ResetsAt = &s
 			}
-			s := t.UTC().Format(time.RFC3339)
-			n.ResetsAt = &s
 		}
 		norm.Limits = append(norm.Limits, n)
 	}
-	return norm, nil
+	if len(norm.Limits) == 0 {
+		return nil, first
+	}
+	return norm, first
 }
 
 func normalizeSource(line string) (Source, *Error) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/paths"
 )
 
@@ -66,5 +67,33 @@ func TestAcceleratorTable(t *testing.T) {
 	}
 	for a := range want {
 		t.Errorf("missing shortcut %+v", a)
+	}
+}
+
+// The badge stays for as long as there is an alert, and each alert is
+// notified of once.
+func TestUpdateAttention(t *testing.T) {
+	g := &gui{}
+	for i, step := range []struct {
+		ids      []int
+		badge    bool
+		notified int
+	}{
+		{nil, false, 0},
+		{[]int{1}, true, 1},
+		{[]int{1}, true, 1},
+		{[]int{3, 2}, true, 3}, // listed by what they are about, not by ID
+		{[]int{2}, true, 3},
+		{nil, false, 3},
+		{[]int{4}, true, 4},
+	} {
+		g.state.Alerts = nil
+		for _, id := range step.ids {
+			g.state.Alerts = append(g.state.Alerts, app.Alert{ID: id})
+		}
+		g.updateAttention()
+		if g.trayBadge != step.badge || g.notifiedAlert != step.notified {
+			t.Errorf("step %d: badge %v, notified %d", i, g.trayBadge, g.notifiedAlert)
+		}
 	}
 }

@@ -245,6 +245,22 @@ func goCopyText(resetNote, resetButton *C.char) *C.char {
 	return C.CString(strings.ReplaceAll(copyText(text(st, "window_title"), items), "\r\n", "\n"))
 }
 
+// goExpiryNote says that the latest look at the login's expiry found nothing
+// out (see expiryNote), or is empty. The caller frees the result.
+//
+//export goExpiryNote
+func goExpiryNote() *C.char {
+	return C.CString(expiryNote(controller.State()))
+}
+
+// goResetNote adds to note that looking for a reset has failed since, if it
+// has (see resetNote). The caller frees the result.
+//
+//export goResetNote
+func goResetNote(note *C.char) *C.char {
+	return C.CString(resetNote(controller.State(), C.GoString(note)))
+}
+
 //export goNoteWindow
 func goNoteWindow(what *C.char) {
 	controller.NoteWindow(C.GoString(what))

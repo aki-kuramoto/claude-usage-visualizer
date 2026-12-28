@@ -94,6 +94,7 @@ Under your home directory (`$HOME` on macOS and Linux, `%USERPROFILE%` on Window
 | `logs/stderr.log` | The window app's standard error, with one line per start. If the app ever crashes, the reason is written here; if it was ended from outside, nothing is. Started afresh once it passes 1 MB. |
 | `work/` | The working directory where the app runs `claude`. It holds only what the app puts there: `claude`'s debug log (`claude-debug.log`, started afresh with each `claude`) and the small scripts for logging in and trusting the folder. |
 | `window.json` | Windows only: where the window was, to open it there again. |
+| `checks.json` | When the login expiry check and the look for a reset last worked, and since when they have failed. |
 | `webview2/` | Windows only: what the web view for claude.ai's usage page keeps, the login among it. Made when you first open the page in the app; delete it while the app is not running to log out there. |
 
 The log files are split by UTC date. The app never deletes them.
@@ -118,6 +119,16 @@ Change them in the settings window (Cmd+, on macOS, Ctrl+, on Windows) or in `se
 
 `days.setay` says how much you use Claude on each day of the week, and lists exceptions such as holidays. The triangles at the weekly bars are worked out from it. When there is none, the app writes one with weekdays weighing 9 and weekends 1. See [docs/days-setay.md](docs/days-setay.md) for how to write it; handing that document to an agent is enough to have it set up for you.
 
+## When something can't be read
+
+The window always says when a reading failed. A failure that lasts is also told outside the window: a "!" badge on the Dock icon (on Windows, on the icon in the notification area) and one notification. The badge goes away once it works again.
+
+- **The usage**: when Claude Code's output can't be understood, or `claude` can't be found or started, you are told once the retry a minute later has failed too. Failures that often pass by themselves, such as a timeout, are told about once they have gone on for ten minutes and at least three readings. The time the machine sleeps does not count.
+- **Only a part of the usage**: the window shows what could be read. A reset time in an unknown form is shown as Claude Code printed it, and its bar has no marks for the time.
+- **The login expiry check, and the look for a reset**: the window says in small text that it failed, and when it last worked. You are told outside the window once it has failed for a whole day, counted across restarts of the app.
+
+The app can't tell you that it has stopped itself. The operation log records when an alert starts and ends (`alert`).
+
 ## When claude is not logged in
 
 Without a login, `/usage` shows no limits. The app recognizes this (with `claude auth status`), says "Claude Code isn't logged in", puts a "!" badge on its Dock icon and shows a notification (macOS asks for permission the first time). On Windows, the badge is on the icon in the notification area, and the notification comes from that icon.
@@ -133,7 +144,7 @@ Claude Code's login expires. The app asks `claude auth status` for the date abou
 - A login can end up to three days before its date: `claude auth status --text` gives a range ("Sign-in ends: between 2027-01-01 and 2027-01-04"). The app counts the days to the earlier end, so the login may well last a little longer than it says.
 - After you log in with the "Log In…" button, the app looks again by itself once the login has succeeded, and the warning goes away. If you logged in some other way (with `/login` in Claude Code, say), press "Check Again", or wait for the next look.
 - Asking starts no conversation and uses nothing of your plan.
-- When there is no date to be had, the operation log says why (`login_expiry`).
+- When there is no date to be had, the window says so, and the operation log says why (`login_expiry`). See "When something can't be read" above.
 
 ### Claude Code before 2.1.318
 
@@ -170,9 +181,9 @@ That question is Claude Code's safety check, and your answer is written to Claud
 
 - `v`: the version of this format. `id`: a UUID v7. `m`: how the reading was taken. `at`: when, with the local offset.
 - `raw`: the text of `/usage` as printed. `norm`: the same values in fixed forms (percentages as numbers, reset times in UTC). Keeping both lets a mistake in the conversion be corrected later from the raw text.
-- `ok` is `true` when `norm` could be made. Otherwise `error` has `stage`, `reason` and `detail`.
+- `ok` is `true` when all of `norm` could be made. Otherwise `error` has `stage`, `reason` and `detail`. When only a part could be converted, `norm` holds that part, and a limit whose reset time could not be read has it as printed in `reset_text`.
 - The limit labels are kept as Claude Code prints them (`Current session`, `Current week (all models)`, ...).
-- To find the latest values, use the last line whose `ok` is `true`.
+- To find the latest values, use the last line whose `norm` is not `null` (with `ok` `true`, nothing is missing from it).
 
 ## Keeping the five-hour period started
 
@@ -345,6 +356,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `logs/stderr.log` | ウィンドウ版アプリの標準エラー出力。起動ごとに 1 行入ります。アプリがクラッシュしたときは、その原因がここに書かれます。外から終了させられたときは、何も残りません。1 MB を超えたら、次の起動で空にしてから書きます。 |
 | `work/` | アプリが `claude` を動かす作業フォルダー。中にあるのは、アプリが置くものだけです: `claude` のデバッグの記録 (`claude-debug.log`、`claude` を起動するたびに作り直します) と、ログインやフォルダーの信頼のための小さなスクリプト。 |
 | `window.json` | Windows のみ。ウィンドウの位置。次に開くときにその位置に出します。 |
+| `checks.json` | ログインの期限の確認と、リセットの確認が、最後にうまくいった時刻と、いつから失敗しているか。 |
 | `webview2/` | Windows のみ。claude.ai の使用量ページを表示する Web ビューの保存データで、ログインも含みます。アプリの中で初めてページを開いたときに作ります。アプリを終了してから消すと、そこでのログインがなくなります。 |
 
 記録のファイルは UTC の日付で分かれます。アプリが消すことはありません。
@@ -369,6 +381,16 @@ go run ./cmd/claude-usage-visualizer -headless
 
 `days.setay` には、曜日ごとにどれくらい Claude を使うかと、祝日などの例外の日を書きます。週の枠のバーの三角は、この設定から計算します。ファイルがなければ、アプリが平日の重み 9、土日の重み 1 の内容で作ります。書き方は [docs/days-setay.md](docs/days-setay.md) を見てください。エージェントに設定を頼むときも、この文書を渡せば足ります。
 
+## 読み取れないとき
+
+取得に失敗すると、ウィンドウにはいつもそのことが出ます。失敗が続くときは、ウィンドウの外でも知らせます。Dock のアイコン (Windows では通知領域のアイコン) に「!」を付け、通知を 1 回出します。直ると「!」は消えます。
+
+- **使用量**: Claude Code の出力を読めないときや、`claude` が見つからない・起動できないときは、1 分後のやり直しも失敗した時点で知らせます。時間切れのように自然に直ることが多い失敗は、10 分以上、3 回以上続いたときに知らせます。マシンがスリープしていた時間は数えません。
+- **使用量の一部だけ読めないとき**: 読めた分を表示します。知らない形のリセット時刻は、Claude Code が出した文字のまま表示し、そのバーには時間の目盛りを付けません。
+- **ログインの期限の確認と、リセットの確認**: 失敗したことと、最後にうまくいった時刻を、ウィンドウに小さく出します。丸 1 日失敗が続くと、ウィンドウの外でも知らせます。アプリを起動し直しても、続きから数えます。
+
+アプリ自体が止まったことは、アプリからは知らせられません。知らせ始めたときと終わったときは、操作ログに残します (`alert`)。
+
 ## ログインしていないとき
 
 ログインしていないと、`/usage` は枠を返しません。アプリはそれを (`claude auth status` で) 見分けて「Claude Code にログインしていません」と出し、Dock のアイコンに「!」を付け、通知で知らせます (通知は macOS が初回に許可を求めます)。Windows では、通知領域のアイコンに「!」を付け、そのアイコンから通知を出します。
@@ -384,7 +406,7 @@ Claude Code のログインには期限があります。アプリは 1 時間�
 - ログインは、期限の日付より最大 3 日早く切れることがあります。`claude auth status --text` も「Sign-in ends: between 2027-01-01 and 2027-01-04」のように幅で示します。アプリは早いほうの日までの日数を出すので、実際にはもう少し長く使えることもあります。
 - 「ログインする…」ボタンからログインし直すと、ログインが成功したところでアプリが自分でもう一度確かめ、知らせは消えます。ほかの方法 (Claude Code の `/login` など) でログインし直したときは、「もう一度確かめる」を押すか、次の確認を待ってください。
 - 確かめても会話は始まらず、プランの使用量も使いません。
-- 日付が分からないときは、理由を操作ログに残します (`login_expiry`)。
+- 日付が分からないときは、ウィンドウにそのことを出し、理由を操作ログに残します (`login_expiry`)。上の「読み取れないとき」も見てください。
 
 ### 2.1.318 より前の Claude Code
 
@@ -421,9 +443,9 @@ Claude Code のログインには期限があります。アプリは 1 時間�
 
 - `v` はこの形式の版、`id` は UUID v7、`m` は取得の方法、`at` は取得した時刻 (ローカルのオフセット付き) です。
 - `raw` は `/usage` の文字列そのまま、`norm` は同じ値を決まった形にしたもの (使用率は数、リセット時刻は UTC) です。両方を残すので、変換に間違いがあっても、あとで元の文字列から直せます。
-- `norm` を作れたときは `ok` が `true` です。そうでないときは、`error` に `stage`、`reason`、`detail` が入ります。
+- `norm` を全部作れたときは `ok` が `true` です。そうでないときは、`error` に `stage`、`reason`、`detail` が入ります。一部だけ変換できたときは、`norm` にその分が入り、リセット時刻を読めなかった枠には、元の文字列が `reset_text` に入ります。
 - 枠の名前は、Claude Code が出したとおり (`Current session`、`Current week (all models)` など) で持ちます。
-- 最新の値は、`ok` が `true` の最後の行から取ってください。
+- 最新の値は、`norm` が `null` でない最後の行から取ってください (`ok` が `true` なら、欠けている値はありません)。
 
 ## 5 時間枠を始めておく
 

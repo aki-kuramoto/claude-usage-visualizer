@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/expiry"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/i18n"
 )
 
@@ -80,9 +81,6 @@ func TestBuildViewLoggedOut(t *testing.T) {
 	if items[0].Tone != toneRed || button != actionLogin || items[len(items)-1].Tone != toneTertiary {
 		t.Errorf("%+v", items)
 	}
-	if !loggedOut(st) {
-		t.Error("not seen as logged out")
-	}
 }
 
 func TestCompactTitle(t *testing.T) {
@@ -145,5 +143,79 @@ func TestBuildViewExpiryButtons(t *testing.T) {
 	st.ExpiryChecking = true
 	if b := buttons(); b[actionRecheck] != "Checking…" {
 		t.Errorf("while checking: %v", b)
+	}
+}
+
+// A reading understood in part shows its values as current, with the reset
+// time that could not be read as it was printed.
+func TestBuildViewPartial(t *testing.T) {
+	now := time.Date(2026, 12, 28, 8, 3, 0, 0, time.UTC)
+	st := state(i18n.Japanese)
+	st.Status = app.StatusPartial
+	st.LastSuccessAt = now.Format(time.RFC3339)
+	st.Error = "normalize / unexpected_format: x"
+	st.Limits = []app.Limit{{Label: "Current week (all models)", UsedPct: 1, WindowSeconds: 7 * 24 * 3600, ResetText: "Jan 4, 2027, 5pm", Primary: true, Short: "週"}}
+	items := buildView(st, viewEnv{Now: now})
+	var texts []string
+	var l *limitView
+	for _, it := range items {
+		texts = append(texts, it.Text)
+		if it.Limit != nil {
+			l = it.Limit
+		}
+	}
+	all := strings.Join(texts, "\n")
+	if !strings.Contains(all, text(st, "partial_title")) || !strings.Contains(all, st.Error) {
+		t.Errorf("texts:\n%s", all)
+	}
+	if l == nil || l.Dim || l.FillKey != "bar_fill" || l.Marker != -1 || l.Info != "リセット Jan 4, 2027, 5pm (読み取れない形式)" {
+		t.Errorf("%+v", l)
+	}
+	if got := compactTitle(st); got != "週 1%" {
+		t.Errorf("compact: %q", got)
+	}
+}
+
+func TestCheckNotes(t *testing.T) {
+	st := state(i18n.English)
+	at := time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC)
+	when := formatTime(at, st.DateLocale)
+	if got := expiryNote(st); got != "" {
+		t.Errorf("before a look: %q", got)
+	}
+	st.LoginExpiry = &app.LoginExpiry{Status: "none"}
+	if got := expiryNote(st); got != "" {
+		t.Errorf("known: %q", got)
+	}
+	for _, status := range []string{"unknown", "no_date"} {
+		st.LoginExpiry = &app.LoginExpiry{}
+		st.LoginExpiry.Status = expiry.Status(status)
+		st.Checks = nil
+		if got := expiryNote(st); got != text(st, "expiry_unknown") {
+			t.Errorf("%s, never known: %q", status, got)
+		}
+		st.Checks = map[string]app.Check{app.AboutExpiry: {OKAt: at.Format(time.RFC3339)}}
+		if got := expiryNote(st); !strings.Contains(got, when) {
+			t.Errorf("%s, known before: %q", status, got)
+		}
+	}
+
+	none := "No reset to use"
+	if got := resetNote(st, none); got != none {
+		t.Errorf("no failure: %q", got)
+	}
+	st.Checks = map[string]app.Check{app.AboutResetCheck: {OKAt: at.Format(time.RFC3339), FailingSince: at.Format(time.RFC3339)}}
+	if got := resetNote(st, none); got != none+" "+text(st, "reset_since_failing") {
+		t.Errorf("failing since: %q", got)
+	}
+	if got := resetNote(st, text(st, "reset_unsure")); !strings.Contains(got, when) {
+		t.Errorf("unsure: %q", got)
+	}
+	if got := resetNote(st, text(st, "reset_checking")); got != text(st, "reset_checking") {
+		t.Errorf("looking: %q", got)
+	}
+	st.Checks[app.AboutResetCheck] = app.Check{FailingSince: at.Format(time.RFC3339)}
+	if got := resetNote(st, text(st, "reset_unsure")); got != text(st, "reset_unsure") {
+		t.Errorf("never known: %q", got)
 	}
 }

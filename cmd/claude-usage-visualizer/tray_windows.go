@@ -49,7 +49,7 @@ func (g *gui) removeTray() {
 }
 
 // makeTrayIcon makes the icon at the size the notification area wants, with
-// the badge while claude is not logged in.
+// the badge while there is an alert.
 func (g *gui) makeTrayIcon() {
 	n := int(call(procGetSystemMetricsForDpi, SM_CXSMICON, uintptr(g.dpi)))
 	if n <= 0 {
