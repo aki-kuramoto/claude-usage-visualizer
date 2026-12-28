@@ -229,7 +229,10 @@ func TestDaysElapsed(t *testing.T) {
 }
 
 func TestMovePastDays(t *testing.T) {
-	c, _, p, _ := start(t)
+	// Not running: Run moves past days itself when it starts, and two moves at
+	// a time get in each other's way.
+	c := testController(t, t.TempDir())
+	p := c.paths
 	src := "{\n\tkinds = { a = 1; o = 0; };\n\tweekdays = { mon='a'; tue='a'; wed='a'; thu='a'; fri='a'; sat='o'; sun='o'; };\n" +
 		"\tdays = {\n\t\to = [\n\t\t\t'2000-01-01', # long ago\n\t\t\t'2999-01-01',\n\t\t];\n\t};\n}\n"
 	os.WriteFile(p.Days(), []byte(src), 0o644)
