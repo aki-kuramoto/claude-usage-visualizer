@@ -56,11 +56,12 @@ func Parse(text string) (*Raw, *Error) {
 
 // resetTime matches "Oct 15 at 2:20pm (Asia/Tokyo)" and "7am (Asia/Tokyo)",
 // and "Nov 8, 11:30am (Asia/Tokyo)", the form Claude Code 2.1.319 (checked
-// on 2026-11-08) prints instead of the first.
-var resetTime = regexp.MustCompile(`^(?:([A-Z][a-z]{2}) (\d{1,2})(?: at|,) )?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([^)]+)\))?$`)
+// on 2026-11-08) prints instead of the first. A reset in another year than the
+// current one has the year too: "Jan 4, 2027, 5pm (Asia/Tokyo)" (2026-12-28).
+var resetTime = regexp.MustCompile(`^(?:([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?(?: at|,) )?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([^)]+)\))?$`)
 
 // Normalize converts the pieces into fixed forms. at is when the text was
-// read; the reset times carry no year, and some carry no date, so these are
+// read; most reset times carry no year, and some carry no date, so these are
 // taken from the reading time.
 func Normalize(raw *Raw, at time.Time) (*Norm, *Error) {
 	norm := &Norm{Limits: make([]NormLimit, 0, len(raw.Limits))}
@@ -105,8 +106,8 @@ func normalizeSource(line string) (Source, *Error) {
 
 // normalizeReset turns a reset time as printed into an absolute time.
 //
-// The printed form has no year, and when the reset is today it may have no
-// date either. Of the candidates around the reading time (the previous,
+// A printed year is taken as it is. Mostly there is none, and when the reset is
+// today there may be no date either. Of the candidates around the reading time (the previous,
 // same and next year, or day), the one closest to the reading time is taken:
 // a reset is never more than about a week away, so the others are months or
 // a day off.
@@ -116,7 +117,7 @@ func normalizeReset(s string, at time.Time) (time.Time, *Error) {
 		return time.Time{}, &Error{Stage: StageNormalize, Reason: ReasonUnexpectedFormat,
 			Detail: fmt.Sprintf("%q", s)}
 	}
-	monthText, dayText, hourText, minuteText, ampm, zone := m[1], m[2], m[3], m[4], m[5], m[6]
+	monthText, dayText, yearText, hourText, minuteText, ampm, zone := m[1], m[2], m[3], m[4], m[5], m[6], m[7]
 	if zone == "" {
 		return time.Time{}, &Error{Stage: StageNormalize, Reason: ReasonNoTimeZone,
 			Detail: fmt.Sprintf("%q", s)}
@@ -155,7 +156,12 @@ func normalizeReset(s string, at time.Time) (time.Time, *Error) {
 				Detail: fmt.Sprintf("%q: month", s)}
 		}
 		day, _ := strconv.Atoi(dayText)
-		for _, y := range []int{local.Year() - 1, local.Year(), local.Year() + 1} {
+		years := []int{local.Year() - 1, local.Year(), local.Year() + 1}
+		if yearText != "" {
+			y, _ := strconv.Atoi(yearText)
+			years = []int{y}
+		}
+		for _, y := range years {
 			c := time.Date(y, month.Month(), day, hour, minute, 0, 0, loc)
 			// time.Date rolls Feb 30 over into March; such a date is not
 			// one that was printed.

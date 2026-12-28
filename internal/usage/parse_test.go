@@ -79,6 +79,11 @@ func TestNormalizeReset(t *testing.T) {
 		{"Nov 9, 5pm (Asia/Tokyo)", time.Date(2026, 11, 8, 8, 5, 0, 0, tokyo), "2026-11-09T08:00:00Z"},
 		// The reset falls in the next year.
 		{"Jan 2 at 7am (Asia/Tokyo)", time.Date(2026, 12, 30, 12, 0, 0, 0, tokyo), "2027-01-01T22:00:00Z"},
+		// Then Claude Code prints the year.
+		{"Jan 4, 2027, 5pm (Asia/Tokyo)", time.Date(2026, 12, 28, 17, 3, 0, 0, tokyo), "2027-01-04T08:00:00Z"},
+		{"Jan 4, 2027 at 5:30pm (Asia/Tokyo)", time.Date(2026, 12, 28, 17, 3, 0, 0, tokyo), "2027-01-04T08:30:00Z"},
+		// A printed year is not second-guessed.
+		{"Jan 4, 2028, 5pm (Asia/Tokyo)", time.Date(2026, 12, 28, 17, 3, 0, 0, tokyo), "2028-01-04T08:00:00Z"},
 		// Read just after New Year, a reset printed before it was in the old year.
 		{"Dec 31 at 11pm (Asia/Tokyo)", time.Date(2027, 1, 1, 0, 10, 0, 0, tokyo), "2026-12-31T14:00:00Z"},
 		// Time only: today, or tomorrow when that is closer.
@@ -115,6 +120,7 @@ func TestNormalizeResetRejects(t *testing.T) {
 		{"Oct 22 at 13pm (Asia/Tokyo)", ReasonUnexpectedFormat},
 		{"Feb 30 at 7am (Asia/Tokyo)", ReasonUnexpectedFormat},
 		{"Foo 3 at 7am (Asia/Tokyo)", ReasonUnexpectedFormat},
+		{"Feb 29, 2027, 7am (Asia/Tokyo)", ReasonUnexpectedFormat},
 		{"Nov 8 11:30am (Asia/Tokyo)", ReasonUnexpectedFormat},
 	}
 	for _, tt := range tests {
