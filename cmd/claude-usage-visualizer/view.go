@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/claude"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/expiry"
 )
 
@@ -166,6 +167,10 @@ func buildView(st app.State, env viewEnv) []viewItem {
 	if (failed || partial) && st.Error != "" {
 		add(viewItem{Text: st.Error, Size: 11, Tone: toneTertiary})
 	}
+	if title, body := outdatedNote(st); title != "" {
+		add(viewItem{Text: title, Size: 12, Tone: toneOrange, Bold: true})
+		add(viewItem{Text: body, Size: 12, Tone: toneLabel})
+	}
 	// The login's expiry, when the check found something to say.
 	if e := st.LoginExpiry; e != nil {
 		switch e.Status {
@@ -289,6 +294,16 @@ func compactTitle(st app.State) string {
 		}
 	}
 	return strings.Join(parts, "  ·  ")
+}
+
+// outdatedNote says that Claude Code is too old for some of what the app does,
+// and what to do about it. Both are empty when it is not.
+func outdatedNote(st app.State) (title, body string) {
+	if !claude.Outdated(st.ClaudeVersion) {
+		return "", ""
+	}
+	return fill(text(st, "outdated_title"), "version", st.ClaudeVersion),
+		fill(text(st, "outdated_body"), "needed", claude.NeededVersion)
 }
 
 // expiryNote says that the latest look at the login's expiry found nothing

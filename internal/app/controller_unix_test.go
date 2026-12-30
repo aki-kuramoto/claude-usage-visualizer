@@ -168,6 +168,43 @@ func TestFailureKeepsLastValues(t *testing.T) {
 	}
 }
 
+// The version of the claude in use is in the state. While it is an outdated
+// one, each reading looks whether Claude Code has been updated, and then
+// starts the new claude; otherwise the one running is kept.
+func TestClaudeUpdated(t *testing.T) {
+	p := paths.Paths{Base: t.TempDir()}
+	fake := filepath.Join(p.Base, "claude")
+	version := filepath.Join(p.Base, "version")
+	script := strings.Replace(fakeClaude, "#!/bin/sh\n", "#!/bin/sh\nv=$(cat '"+version+"')\n"+
+		"if [ \"$1\" = --version ]; then echo \"$v (Claude Code)\"; exit 0; fi\n", 1)
+	script = strings.Replace(script, `"claude_code_version":"9.9.9"}'`, `"claude_code_version":"'"$v"'"}'`, 1)
+	os.WriteFile(fake, []byte(script), 0o755)
+	os.WriteFile(version, []byte("2.1.300"), 0o644)
+	s := settings.Default()
+	s.ClaudePath = fake
+	c := New(p, oplog.New(p.Logs(), nil, nil), s, nil)
+	defer c.stopResident()
+
+	read := func(want string, starts int) {
+		t.Helper()
+		if !c.fetch("schedule") {
+			t.Fatalf("the reading failed: %s", c.State().Error)
+		}
+		if got := c.State().ClaudeVersion; got != want {
+			t.Errorf("version %q, want %q", got, want)
+		}
+		if n := strings.Count(readLogs(t, p.Logs(), "ops"), `"kind":"claude_start"`); n != starts {
+			t.Errorf("claude was started %d times, want %d", n, starts)
+		}
+	}
+	read("2.1.300", 1)
+	read("2.1.300", 1) // not updated: the same claude goes on
+	os.WriteFile(version, []byte("2.1.319"), 0o644)
+	read("2.1.319", 2)
+	os.WriteFile(version, []byte("2.1.320"), 0o644)
+	read("2.1.319", 2) // new enough: later updates are left alone
+}
+
 func TestSaveSettings(t *testing.T) {
 	c, rec, p, _ := start(t)
 	rec.waitFor(t, func(s State) bool { return s.Status == StatusOK })

@@ -1279,6 +1279,16 @@ static CUVAppDelegate *delegate;
     if ((failed || partial) && [s[@"error"] length] > 0) {
         [self addFullWidth:makeLabel(s[@"error"], 11, [NSColor tertiaryLabelColor], NO) spacingAfter:-1];
     }
+    char *outdatedTitle = goOutdatedTitle();
+    char *outdatedBody = goOutdatedBody();
+    if (outdatedTitle[0] != '\0') {
+        [self addFullWidth:makeLabel([NSString stringWithUTF8String:outdatedTitle], 12, [NSColor systemOrangeColor], YES)
+              spacingAfter:-1];
+        [self addFullWidth:makeLabel([NSString stringWithUTF8String:outdatedBody], 12, [NSColor labelColor], NO)
+              spacingAfter:-1];
+    }
+    free(outdatedTitle);
+    free(outdatedBody);
     // The login's expiry, when the check found something to say.
     NSDictionary *exp = [s[@"login_expiry"] isKindOfClass:[NSDictionary class]] ? s[@"login_expiry"] : nil;
     if ([exp[@"status"] isEqualToString:@"days"]) {

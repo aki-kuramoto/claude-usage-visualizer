@@ -203,6 +203,10 @@ type State struct {
 	// so that the window can say so on its button for looking again.
 	ExpiryChecking bool `json:"expiry_checking"`
 
+	// ClaudeVersion is the version of the claude that is asked for the usage,
+	// or empty while it is not known.
+	ClaudeVersion string `json:"claude_version"`
+
 	// Alerts is what the user should be told about outside the window too:
 	// a badge while there is any, and a notification once for each ID.
 	Alerts []Alert `json:"alerts"`
@@ -679,6 +683,8 @@ func (c *Controller) fetch(reason string) bool {
 		// claude answers from the endpoint rather than from what a
 		// long-running one remembers (see claude.Source).
 		c.restartResident(id, "a reading asked for by hand")
+	} else {
+		c.restartIfUpdated(id)
 	}
 	res, uerr := c.ensureResident(id)
 	if uerr == nil {
@@ -691,6 +697,10 @@ func (c *Controller) fetch(reason string) bool {
 		if res, uerr = c.ensureResident(id); uerr == nil {
 			ans, uerr = res.Ask(id)
 		}
+	}
+	version := ""
+	if res != nil {
+		version = res.Version()
 	}
 	if uerr != nil {
 		rec = usage.Failed(id, usage.MethodStreamJSONResident, at, *uerr)
@@ -750,6 +760,9 @@ func (c *Controller) fetch(reason string) bool {
 	c.mu.Lock()
 	c.state.Fetching = false
 	c.state.LastAttemptAt = rec.At
+	if version != "" || res == nil { // a claude that failed early did not say
+		c.state.ClaudeVersion = version
+	}
 	c.loggedOut = loggedOut
 	if rec.Norm != nil {
 		c.state.Status = StatusOK
@@ -957,6 +970,31 @@ func (c *Controller) sendWarmUp(ctx context.Context, path string) {
 func (c *Controller) restartResident(id, reason string) {
 	c.log.Add(oplog.KindClaudeKill, id, map[string]any{"reason": reason + "; restarting claude"})
 	c.stopResident()
+}
+
+// restartIfUpdated stops the resident claude when it is an outdated one and
+// a newer Claude Code has been installed since it was started, so that the
+// warning about the old version goes away with the next reading. An update
+// does not change a claude that is running.
+func (c *Controller) restartIfUpdated(id string) {
+	c.mu.Lock()
+	old, running, configured := c.state.ClaudeVersion, c.resident != nil, c.state.Settings.ClaudePath
+	c.mu.Unlock()
+	if !running || !claude.Outdated(old) {
+		return
+	}
+	path, _, err := claude.Find(configured)
+	if err != nil {
+		return // the reading goes on with the one running
+	}
+	v, err := claude.Version(path, c.paths.Work(), claude.Env(os.Environ(), path))
+	if err != nil {
+		c.log.Add(oplog.KindError, id, map[string]any{"what": "asking claude for its version", "error": err.Error()})
+		return
+	}
+	if !claude.Outdated(v) {
+		c.restartResident(id, fmt.Sprintf("Claude Code was updated from %s to %s", old, v))
+	}
 }
 
 // staleRestartEvery is how often, at most, claude is restarted because it

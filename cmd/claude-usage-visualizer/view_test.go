@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/claude"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/expiry"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/i18n"
 )
@@ -173,6 +174,34 @@ func TestBuildViewPartial(t *testing.T) {
 	}
 	if got := compactTitle(st); got != "週 1%" {
 		t.Errorf("compact: %q", got)
+	}
+}
+
+func TestOutdatedNote(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.English, i18n.Japanese} {
+		st := state(lang)
+		for _, v := range []string{"", claude.NeededVersion} {
+			st.ClaudeVersion = v
+			if title, body := outdatedNote(st); title != "" || body != "" {
+				t.Errorf("%q: %q, %q", v, title, body)
+			}
+		}
+		st.ClaudeVersion = "2.1.300"
+		title, body := outdatedNote(st)
+		if !strings.Contains(title, "2.1.300") || !strings.Contains(body, claude.NeededVersion) || !strings.Contains(body, "claude update") {
+			t.Errorf("%q, %q", title, body)
+		}
+		// It is in the contents, also while a reading fails.
+		for _, status := range []app.Status{app.StatusOK, app.StatusFailed} {
+			st.Status = status
+			found := false
+			for _, it := range buildView(st, viewEnv{Now: time.Now()}) {
+				found = found || it.Text == title
+			}
+			if !found {
+				t.Errorf("%s: not in the window", status)
+			}
+		}
 	}
 }
 

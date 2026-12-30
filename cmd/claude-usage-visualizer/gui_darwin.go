@@ -267,6 +267,21 @@ func goCopyText(resetNote, resetButton *C.char) *C.char {
 	return C.CString(strings.ReplaceAll(copyText(text(st, "window_title"), items), "\r\n", "\n"))
 }
 
+// goOutdatedTitle and goOutdatedBody say that Claude Code is out of date (see
+// outdatedNote), or are empty. The caller frees the results.
+//
+//export goOutdatedTitle
+func goOutdatedTitle() *C.char {
+	title, _ := outdatedNote(controller.State())
+	return C.CString(title)
+}
+
+//export goOutdatedBody
+func goOutdatedBody() *C.char {
+	_, body := outdatedNote(controller.State())
+	return C.CString(body)
+}
+
 // goExpiryNote says that the latest look at the login's expiry found nothing
 // out (see expiryNote), or is empty. The caller frees the result.
 //

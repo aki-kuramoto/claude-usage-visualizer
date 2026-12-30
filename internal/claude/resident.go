@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/oplog"
@@ -226,6 +227,18 @@ func (r *Resident) Ask(id string) (*Answer, *usage.Error) {
 	}
 }
 
+// Version is the version of the claude started last, as it reported it, or
+// empty when it has not.
+func (r *Resident) Version() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.proc == nil {
+		return ""
+	}
+	v, _ := r.proc.version.Load().(string)
+	return v
+}
+
 // Stop ends claude, first by closing its input and then, if it does not
 // leave, by force.
 func (r *Resident) Stop() {
@@ -384,6 +397,7 @@ type process struct {
 	exitErr error
 	stderr  *tail
 	sys     procSys
+	version atomic.Value // string: the version claude reported when it started
 }
 
 func (p *process) pid() int { return p.cmd.Process.Pid }
@@ -421,6 +435,7 @@ func (p *process) read(stdout io.Reader, log *oplog.Log) {
 				log.Add(oplog.KindError, "", map[string]any{
 					"what": "claude printed a line that is not JSON", "line": truncate(string(line), 2000)})
 			} else if ev.Type == "system" && ev.Subtype == "init" {
+				p.version.Store(ev.Version)
 				log.Add(oplog.KindClaudeInit, "", map[string]any{
 					"pid": p.pid(), "version": ev.Version, "model": ev.Model, "cwd": ev.Cwd})
 			} else if ev.Type == "assistant" || ev.Type == "result" {
