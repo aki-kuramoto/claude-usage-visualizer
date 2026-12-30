@@ -16,6 +16,7 @@ import (
 func runHeadless(p paths.Paths, log *oplog.Log, s settings.Settings) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, heldLock.SetEnding)
 	c := newController(p, log, s, func(st app.State) {
 		if st.Fetching {
 			return

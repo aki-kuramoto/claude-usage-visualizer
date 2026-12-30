@@ -97,14 +97,14 @@ func leaveJob(instance string, args []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if running(name) {
+	if isRunning(name) {
 		return false, nil // a copy runs already; this one shows it and ends
 	}
 	if err := shellExecuteSelf(shell, args); err != nil {
 		return false, err
 	}
 	for end := time.Now().Add(relaunchWait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if running(name) {
+		if isRunning(name) {
 			return true, nil
 		}
 	}
@@ -113,8 +113,8 @@ func leaveJob(instance string, args []string) (bool, error) {
 	return false, fmt.Errorf("the copy the shell was asked to start did not come up within %s", relaunchWait)
 }
 
-// running reports whether the mutex a window copy holds exists.
-func running(name *uint16) bool {
+// isRunning reports whether the mutex a window copy holds exists.
+func isRunning(name *uint16) bool {
 	h, err := windows.OpenMutex(windows.SYNCHRONIZE, false, name)
 	if err != nil {
 		return false

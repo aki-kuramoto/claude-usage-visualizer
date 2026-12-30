@@ -98,6 +98,9 @@ var table = map[Lang]map[string]string{
 		"menu_minimize":   "しまう",
 		"menu_close":      "閉じる",
 
+		"running_headless": "このアプリは、画面なし (-headless) ですでに動いています (プロセス {pid})。ウィンドウで使うには、先にそちらを終了してください。\n\nデータの場所: {path}",
+		"running_unseen":   "このアプリはすでに動いていますが (プロセス {pid})、そのウィンドウをここから表示できませんでした。別のログインの中で動いているかもしれません。\n\nデータの場所: {path}",
+
 		"err_not_logged_in_title": "Claude Code にログインしていません",
 		"err_not_logged_in_body":  "ログインすると、自動で取得を再開します。",
 		"err_not_found_title":     "claude が見つかりません",
@@ -235,6 +238,9 @@ var table = map[Lang]map[string]string{
 		"menu_window":     "Window",
 		"menu_minimize":   "Minimize",
 		"menu_close":      "Close",
+
+		"running_headless": "This app is already running without a window (-headless), as process {pid}. To use it with a window, end that one first.\n\nData directory: {path}",
+		"running_unseen":   "This app is already running, as process {pid}, but its window could not be shown from here. It may be running in another login session.\n\nData directory: {path}",
 
 		"err_not_logged_in_title": "Claude Code isn't logged in",
 		"err_not_logged_in_body":  "Log in, and reading resumes by itself.",

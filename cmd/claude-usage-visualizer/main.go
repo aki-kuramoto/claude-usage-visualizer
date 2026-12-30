@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/instance"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/oplog"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/paths"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/settings"
@@ -56,28 +57,36 @@ func main() {
 	// no window to look at. The window has no standard error to look at,
 	// so it is kept in a file instead.
 	var echo io.Writer
-	var handedOver bool
-	var relaunchErr error
+	var again func() (bool, error)
 	if *headless {
 		echo = os.Stderr
-	} else {
-		if !*relaunched {
-			// The new copy gets the same directory, and the mark that
-			// keeps it from starting yet another.
-			handedOver, relaunchErr = relaunch(p, []string{"-relaunched", "-base", p.Base})
-		}
-		if !handedOver {
-			keepStderr(p.Logs())
+	} else if !*relaunched {
+		// The new copy gets the same directory, and the mark that keeps
+		// it from starting yet another.
+		again = func() (bool, error) {
+			return relaunch(p, []string{"-relaunched", "-base", p.Base})
 		}
 	}
+	st := begin(p.Lock(), instance.Info{Headless: *headless, Name: instanceName(p.Base)}, again)
+	heldLock = st.lock
+	if !*headless && !st.handedOver && st.running == nil {
+		keepStderr(p.Logs())
+	}
 	log := oplog.New(p.Logs(), echo, os.Stderr)
-	if handedOver {
+	if st.handedOver {
 		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "started_again": true})
 		return
 	}
-	if relaunchErr != nil {
+	if st.relaunchErr != nil {
 		// Run on here: the only harm is being bound to what started it.
-		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "error": relaunchErr.Error()})
+		log.Add(oplog.KindRelaunch, "", map[string]any{"from_pid": os.Getpid(), "error": st.relaunchErr.Error()})
+	}
+	if st.running != nil {
+		os.Exit(yield(p, log, *st.running, *headless))
+	}
+	if st.lockErr != nil {
+		// Run on: two copies at once are a lesser harm than none.
+		log.Add(oplog.KindError, "", map[string]any{"what": "locking the directory, so that no second copy runs on it", "error": st.lockErr.Error()})
 	}
 
 	s, err := settings.Load(p.Settings())

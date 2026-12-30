@@ -69,6 +69,8 @@ go run ./cmd/claude-usage-visualizer -headless
   - On Windows, this is when it runs in a job of another program (some terminals, editors and agents keep what they start in one) and Explorer did not start it. It asks Explorer to start it, through the shell's automation interface, as if it had been double-clicked.
   - On macOS, this is when the program inside the `.app` was run directly (not opened from the Finder, the Dock, a login item or `open`). It asks LaunchServices to open the app, as `open` does, without handing on its own environment, so that the new process has the environment of an app opened from the Finder.
   - If this cannot be done, it runs on as it is; `logs/ops-*.jsonl` has a `relaunch` line either way. It does not do so with `-headless`, or with `CUV_HIDDEN` or `CUV_SNAPSHOT_DIR`.
+- Only one copy runs for each data directory (`-base`), on every OS and with `-headless` too. Starting another shows the window of the one running. When there is no window to show (that one runs with `-headless`, or in another login session), or the new one was started with `-headless`, the new one says so and ends with exit code 1.
+  - The running copy keeps `instance.lock` locked. The OS lets go of the lock when the process ends, even after a crash, so the file being there does not mean that a copy runs. Where the lock cannot be made (some network drives), the app runs without it, and `logs/ops-*.jsonl` says so.
 - The text in the window can be selected with the mouse and copied (on Windows, all but the lines of each bar). Ctrl+C (Cmd+C on macOS), or Copy in the Usage menu, copies the selection, or all of the contents when nothing is selected, laid out the way a Windows message box copies itself: the title, the text and the buttons between lines of dashes.
 
 ## How the usage is read
@@ -95,6 +97,7 @@ Under your home directory (`$HOME` on macOS and Linux, `%USERPROFILE%` on Window
 | `work/` | The working directory where the app runs `claude`. It holds only what the app puts there: `claude`'s debug log (`claude-debug.log`, started afresh with each `claude`) and the small scripts for logging in and trusting the folder. |
 | `window.json` | Windows only: where the window was, to open it there again. |
 | `checks.json` | When the login expiry check and the look for a reset last worked, and since when they have failed. |
+| `instance.lock` | Locked by the running copy, so that no second one runs here. |
 | `webview2/` | Windows only: what the web view for claude.ai's usage page keeps, the login among it. Made when you first open the page in the app; delete it while the app is not running to log out there. |
 
 The log files are split by UTC date. The app never deletes them.
@@ -254,7 +257,7 @@ go test ./...
 - `CUV_WINDOW_AT=x,y` puts the window's top-left corner there when it is first shown (on macOS in the coordinates of System Events: from the top left of the main screen, y growing downwards; on Windows in pixels of the virtual screen).
 - `CUV_RESET_URL=<url>` makes "Reset the Limits…" work on another page than claude.ai's, such as a fake one on localhost. With `CUV_RESET_ANSWER=use` (or `cancel`) as well, the app presses the button at the start and gives that answer itself, so the whole way can be checked with `CUV_HIDDEN`. With `CUV_RESET_ANSWER=check` it acts as if the button for logging in was pressed. The answer is ignored without `CUV_RESET_URL`. On Windows, what such a page keeps goes to `webview2-test/` instead, and `go test` goes the whole way with a fake page when WebView2 and the installed DLL are there (`CUV_TEST_WEBVIEW2=<dir>` names another directory with the DLL).
 - `go run ./tools/genicon` draws the icon again. It is a usage gauge with a troubled face `>_<` made of terminal prompt characters; it does not use Anthropic's logo or characters. It also writes `cmd/claude-usage-visualizer/rsrc_windows_*.syso`, the Windows icon and manifest that `go build` links in. `AppIcon.icns` needs `iconutil`, which only macOS has; on other systems it is left as it is.
-- On Windows, `go run ./cmd/claude-usage-visualizer` also opens a console window next to the app; the installer builds with `-ldflags=-H=windowsgui`, which does not. Only one copy runs for each data directory (`-base`); starting another shows the window of the one running.
+- On Windows, `go run ./cmd/claude-usage-visualizer` also opens a console window next to the app; the installer builds with `-ldflags=-H=windowsgui`, which does not.
 
 ## License
 
@@ -331,6 +334,8 @@ go run ./cmd/claude-usage-visualizer -headless
   - Windows では、ほかのプログラムのジョブの中で動いていて (一部のターミナル、エディター、エージェントは、起動したものをジョブにまとめます)、エクスプローラーが起動したのではないときです。シェルの自動化のインターフェースを通して、ダブルクリックと同じようにエクスプローラーに起動を頼みます。
   - macOS では、`.app` の中のプログラムが直接実行されたとき (Finder、Dock、ログイン項目、`open` から開かれたのではないとき) です。`open` と同じように、LaunchServices にアプリを開くよう頼みます。自分の環境変数は渡さないので、新しいプロセスの環境変数は Finder から開いたアプリと同じになります。
   - 起動し直せなければ、そのまま動き続けます。どちらの場合も `logs/ops-*.jsonl` に `relaunch` の行が残ります。`-headless` のときと、`CUV_HIDDEN` か `CUV_SNAPSHOT_DIR` を付けたときは、起動し直しません。
+- 動くのは、データのディレクトリ (`-base`) ごとに 1 つだけです。どの OS でも、`-headless` でも同じです。もう 1 つ起動すると、動いている方のウィンドウを出します。出せるウィンドウがないとき (`-headless` で動いている、別のログインの中で動いている) と、あとから `-headless` で起動したときは、そのことを知らせて、終了コード 1 で終わります。
+  - 動いているアプリは、`instance.lock` をロックし続けます。プロセスが終われば、クラッシュしたときでも OS がロックを外すので、このファイルがあっても、アプリが動いているとは限りません。ロックできない場所 (一部のネットワークドライブなど) では、ロックなしで動き、そのことを `logs/ops-*.jsonl` に残します。
 - ウィンドウの文字はマウスで選択してコピーできます (Windows では、各バーの行を除きます)。Ctrl+C (macOS では Cmd+C) か、使用量メニューのコピーで、選択した部分を、何も選択していなければ内容の全体をコピーします。全体のときは、Windows のメッセージボックスのコピーと同じく、タイトル、本文、ボタンを `-` の線で区切った形になります。
 
 ## 使用量の取り方
@@ -357,6 +362,7 @@ go run ./cmd/claude-usage-visualizer -headless
 | `work/` | アプリが `claude` を動かす作業フォルダー。中にあるのは、アプリが置くものだけです: `claude` のデバッグの記録 (`claude-debug.log`、`claude` を起動するたびに作り直します) と、ログインやフォルダーの信頼のための小さなスクリプト。 |
 | `window.json` | Windows のみ。ウィンドウの位置。次に開くときにその位置に出します。 |
 | `checks.json` | ログインの期限の確認と、リセットの確認が、最後にうまくいった時刻と、いつから失敗しているか。 |
+| `instance.lock` | 動いているアプリがロックするファイル。ここで 2 つ目が動くのを防ぎます。 |
 | `webview2/` | Windows のみ。claude.ai の使用量ページを表示する Web ビューの保存データで、ログインも含みます。アプリの中で初めてページを開いたときに作ります。アプリを終了してから消すと、そこでのログインがなくなります。 |
 
 記録のファイルは UTC の日付で分かれます。アプリが消すことはありません。
@@ -516,7 +522,7 @@ go test ./...
 - `CUV_WINDOW_AT=x,y` で、最初にウィンドウを出す位置 (左上の角) を指定できます。macOS では座標は System Events と同じで、メインの画面の左上が原点、下向きが正です。Windows では仮想画面のピクセルです。
 - `CUV_RESET_URL=<url>` を付けると、「上限をリセット…」が claude.ai ではなく、localhost の偽のページなど、別のページを相手に動きます。`CUV_RESET_ANSWER=use` (または `cancel`) も付けると、起動時にボタンを押し、確認にもその答えを自分で返すので、`CUV_HIDDEN` のままで通しで確かめられます。`CUV_RESET_ANSWER=check` なら、ログインして確認するボタンを押したときと同じ動きをします。`CUV_RESET_URL` がなければ、この答えは無視します。Windows では、そのページの保存データは `webview2-test/` に分けて置きます。また、WebView2 とインストール済みの DLL があれば、`go test` が偽のページで通しで確かめます (`CUV_TEST_WEBVIEW2=<ディレクトリ>` で、DLL のある別の場所を指定できます)。
 - `go run ./tools/genicon` でアイコンを描き直せます。使用量のゲージと、ターミナルのプロンプトの文字で描いた困った顔 `>_<` で、Anthropic のロゴやキャラクターは使っていません。Windows の exe に入れるアイコンと manifest (`cmd/claude-usage-visualizer/rsrc_windows_*.syso`、`go build` が自動で取り込みます) もここで書き出します。`AppIcon.icns` には macOS にしかない `iconutil` が要るので、ほかの OS ではそのままにします。
-- Windows で `go run ./cmd/claude-usage-visualizer` とすると、アプリの横にコンソールのウィンドウも開きます。インストーラーは `-ldflags=-H=windowsgui` でビルドするので開きません。データのディレクトリ (`-base`) ごとに 1 つしか動かず、もう 1 つ起動すると、動いている方のウィンドウを出します。
+- Windows で `go run ./cmd/claude-usage-visualizer` とすると、アプリの横にコンソールのウィンドウも開きます。インストーラーは `-ldflags=-H=windowsgui` でビルドするので開きません。
 
 ## ライセンス
 

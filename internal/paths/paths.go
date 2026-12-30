@@ -41,5 +41,8 @@ func (p Paths) WarmUp() string { return filepath.Join(p.Base, "warm-up.json") }
 // app.Check).
 func (p Paths) Checks() string { return filepath.Join(p.Base, "checks.json") }
 
+// Lock is the file the running copy keeps locked (see package instance).
+func (p Paths) Lock() string { return filepath.Join(p.Base, "instance.lock") }
+
 // Settings is the settings file.
 func (p Paths) Settings() string { return filepath.Join(p.Base, "settings.setay") }

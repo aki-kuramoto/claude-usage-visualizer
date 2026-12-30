@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/instance"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/job"
 )
 
@@ -24,17 +25,24 @@ const helperRun = "-test.run=^TestRelaunchHelper$"
 // TestRelaunchHelper is not a test: it is what TestLeaveJob starts, with
 // the directory for its reports as an argument. The shell starts the new
 // copy with Explorer's environment, so arguments are all it gets: the copy
-// the shell started has one more, and does what a window copy does, holding
-// the mutex, then reports and stays for a while.
+// the shell started has one more, and does what a window copy does, taking the
+// lock and then the mutex, then reports and stays for a while.
 func TestRelaunchHelper(t *testing.T) {
 	rest := flag.Args()
 	if len(rest) == 0 {
 		t.Skip("only for TestLeaveJob")
 	}
 	dir := rest[0]
-	instance := "cuv-relaunch-test-" + filepath.Base(dir)
+	name := "cuv-relaunch-test-" + filepath.Base(dir)
+	lock := filepath.Join(dir, "instance.lock")
 	if len(rest) > 1 {
-		m, err := windows.CreateMutex(nil, false, utf16Ptr(`Local\`+instance))
+		st := begin(lock, instance.Info{Name: name}, nil)
+		if st.lock == nil {
+			report(dir, "second", fmt.Sprintf("%d %d no lock: %+v %v", os.Getpid(), os.Getppid(), st.running, st.lockErr))
+			return
+		}
+		defer st.lock.Release()
+		m, err := windows.CreateMutex(nil, false, utf16Ptr(`Local\`+name))
 		if err == nil {
 			defer windows.CloseHandle(m)
 		}
@@ -48,8 +56,10 @@ func TestRelaunchHelper(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	ok, err := leaveJob(instance, []string{helperRun, dir, "again"})
-	report(dir, "first", fmt.Sprintf("%v %v", ok, err))
+	st := begin(lock, instance.Info{Name: name}, func() (bool, error) {
+		return leaveJob(name, []string{helperRun, dir, "again"})
+	})
+	report(dir, "first", fmt.Sprintf("%v %v %v", st.handedOver, st.relaunchErr, st.lock != nil))
 }
 
 func report(dir, name, s string) {
@@ -120,10 +130,10 @@ func TestLeaveJob(t *testing.T) {
 		t.Errorf("the new copy's parent is %d, not the shell %d", ppid, shell)
 	}
 	if fields[2] != "<nil>" {
-		t.Errorf("the new copy could not hold the mutex: %s", fields[2])
+		t.Errorf("the new copy could not hold the lock and the mutex: %s", fields[2])
 	}
 
-	if first := waitReport(dir, "first"); first != "true <nil>" {
+	if first := waitReport(dir, "first"); first != "true <nil> false" {
 		t.Errorf("the first copy reported %q, not that it handed over", first)
 	}
 	if err := cmd.Wait(); err != nil {
@@ -133,6 +143,9 @@ func TestLeaveJob(t *testing.T) {
 	j.Terminate()
 	if r, _ := windows.WaitForSingleObject(p, 1000); r != uint32(windows.WAIT_TIMEOUT) {
 		t.Error("the new copy ended with the job")
+	}
+	if in, err := instance.Running(filepath.Join(dir, "instance.lock")); in == nil || in.PID != pid {
+		t.Errorf("the lock is held by %+v (%v), not the new copy %d", in, err, pid)
 	}
 }
 

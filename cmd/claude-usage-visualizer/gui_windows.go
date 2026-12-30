@@ -16,8 +16,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -149,10 +147,13 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 		snapshotDir: os.Getenv("CUV_SNAPSHOT_DIR"),
 	}
 	theGUI = g
-	// One copy per directory of settings and records: a second start
-	// shows the window of the first and ends.
+	// One copy per directory of settings and records. The lock taken at the
+	// start already sees to that (see begin); the mutex tells that this is a
+	// window copy that can be shown from here (see showRunning) and that a
+	// relaunched copy is up (see leaveJob), and it alone is left where there
+	// can be no lock.
 	instance := instanceName(p.Base)
-	g.showMessage = uint32(call(procRegisterWindowMessageW, uintptr(unsafe.Pointer(utf16Ptr(instance+"-show")))))
+	g.showMessage = showMessageOf(instance)
 	mutex, err := windows.CreateMutex(nil, false, utf16Ptr(`Local\`+instance))
 	if err == windows.ERROR_ALREADY_EXISTS {
 		postMessage(windows.HWND(HWND_BROADCAST), g.showMessage, 0, 0)
@@ -162,9 +163,7 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 	defer windows.CloseHandle(mutex)
 
 	g.ctrl = newController(p, log, s, g.publish)
-	if langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME); err == nil {
-		g.ctrl.SetPreferredLanguages(langs)
-	}
+	g.ctrl.SetPreferredLanguages(preferredLanguages())
 	g.state = g.ctrl.State()
 	g.reset = g.newReset()
 
@@ -208,13 +207,6 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 }
 
 var procGetParent = user32.NewProc("GetParent")
-
-// instanceName names this copy by its directory, so that copies for other
-// directories (as in testing) can run side by side.
-func instanceName(base string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(base))))
-	return appName + "-" + hex.EncodeToString(sum[:8])
-}
 
 func isChildOf(h, parent windows.HWND) bool {
 	for h != 0 {
@@ -728,6 +720,7 @@ func (g *gui) shutdown() {
 		return
 	}
 	g.quitting = true
+	heldLock.SetEnding()
 	g.savePosition()
 	g.removeTray()
 	if g.reset != nil {

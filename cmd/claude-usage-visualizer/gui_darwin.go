@@ -22,6 +22,7 @@ import (
 	"unsafe"
 
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/app"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/instance"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/oplog"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/paths"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/settings"
@@ -51,9 +52,7 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 		defer C.free(unsafe.Pointer(cs))
 		C.cuvUpdate(cs)
 	})
-	langs := C.cuvPreferredLanguages()
-	controller.SetPreferredLanguages(strings.Split(C.GoString(langs), "\n"))
-	C.free(unsafe.Pointer(langs))
+	controller.SetPreferredLanguages(preferredLanguages())
 
 	var ctx context.Context
 	ctx, stopRun = context.WithCancel(context.Background())
@@ -62,8 +61,31 @@ func runGUI(p paths.Paths, log *oplog.Log, s settings.Settings) error {
 		controller.Run(ctx)
 		close(runDone)
 	}()
-	C.cuvRun() // never returns; the process ends from the AppKit side
+	name := C.CString(instanceName(p.Base))
+	C.cuvRun(name) // never returns; the process ends from the AppKit side
 	return nil
+}
+
+func preferredLanguages() []string {
+	langs := C.cuvPreferredLanguages()
+	defer C.free(unsafe.Pointer(langs))
+	return strings.Split(C.GoString(langs), "\n")
+}
+
+// showRunning has the running copy show its window, and reports whether that
+// copy answered. It does not when it runs in another login session.
+func showRunning(running instance.Info) bool {
+	name := C.CString(running.Name)
+	defer C.free(unsafe.Pointer(name))
+	return C.cuvShowRunning(name, C.int(running.PID)) != 0
+}
+
+// tell shows a message and waits until it is closed.
+func tell(title, message string) {
+	t, m := C.CString(title), C.CString(message)
+	defer C.free(unsafe.Pointer(t))
+	defer C.free(unsafe.Pointer(m))
+	C.cuvTell(t, m)
 }
 
 //export goFetchNow
@@ -276,6 +298,7 @@ func goNotePower(what *C.char) {
 //
 //export goWillTerminate
 func goWillTerminate() {
+	heldLock.SetEnding()
 	stopRun()
 	select {
 	case <-runDone:

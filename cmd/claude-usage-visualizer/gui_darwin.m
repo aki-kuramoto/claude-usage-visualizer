@@ -809,6 +809,20 @@ static CUVAppDelegate *delegate;
     }
 }
 
+// showForAnother shows the window because another copy was started, which
+// ends. The window comes to the top even if macOS does not let this
+// application come to the front.
+- (void)showForAnother {
+    if (hidden || !self.window) {
+        return; // before the window is built, it is about to be shown anyway
+    }
+    if (self.window.miniaturized) {
+        [self.window deminiaturize:nil];
+    }
+    [self showWindow:nil];
+    [self.window orderFrontRegardless];
+}
+
 - (void)fetchNow:(id)sender {
     goFetchNow();
 }
@@ -1755,9 +1769,85 @@ static CUVAppDelegate *delegate;
 
 @end
 
+// --- one copy asking another to show its window --------------------------------
+
+// The two talk through distributed notifications, which reach every process of
+// the login session. The object is the name of the copy asked, so that copies
+// for other directories do not answer.
+static NSString *const kShowNotification = @"io.github.aki-kuramoto.claude-usage-visualizer.show";
+static NSString *const kShownNotification = @"io.github.aki-kuramoto.claude-usage-visualizer.shown";
+
+// CUVShowListener calls block for a notification at once, even while this is
+// not the application in front, which AppKit otherwise makes them wait for.
+@interface CUVShowListener : NSObject
+@property(nonatomic, copy) void (^block)(void);
+@end
+
+@implementation CUVShowListener
+- (void)listenTo:(NSString *)notification name:(NSString *)name {
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self
+                                                        selector:@selector(heard:)
+                                                            name:notification
+                                                          object:name
+                                              suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+}
+- (void)heard:(NSNotification *)n {
+    self.block();
+}
+- (void)dealloc {
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
+}
+@end
+
+static void postNotification(NSString *notification, NSString *name) {
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:notification
+                                                                   object:name
+                                                                 userInfo:nil
+                                                       deliverImmediately:YES];
+}
+
+int cuvShowRunning(const char *cname, int pid) {
+    @autoreleasepool {
+        NSString *name = [NSString stringWithUTF8String:cname];
+        __block BOOL answered = NO;
+        CUVShowListener *listener = [[CUVShowListener alloc] init];
+        listener.block = ^{
+            answered = YES;
+        };
+        [listener listenTo:kShownNotification name:name];
+        // Ask more than once: that copy may only just be starting.
+        for (int i = 0; i < 10 && !answered; i++) {
+            postNotification(kShowNotification, name);
+            NSDate *end = [NSDate dateWithTimeIntervalSinceNow:0.4];
+            while (!answered && [end timeIntervalSinceNow] > 0) {
+                [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:end];
+            }
+        }
+        if (answered && !getenv("CUV_HIDDEN")) {
+            // It asks to come to the front itself; this helps where macOS
+            // rather grants that to a request from outside.
+            [[NSRunningApplication runningApplicationWithProcessIdentifier:pid]
+                activateWithOptions:NSApplicationActivateAllWindows];
+        }
+        return answered;
+    }
+}
+
+void cuvTell(const char *title, const char *message) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = [NSString stringWithUTF8String:title];
+        alert.informativeText = [NSString stringWithUTF8String:message];
+        [NSApp activateIgnoringOtherApps:YES];
+        [alert runModal];
+    }
+}
+
 // --- entry points for Go ------------------------------------------------------
 
-void cuvRun(void) {
+void cuvRun(const char *cname) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         // A bare executable (not inside a .app) starts as a background
@@ -1766,6 +1856,13 @@ void cuvRun(void) {
         [NSApp setActivationPolicy:hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
         delegate = [[CUVAppDelegate alloc] init];
         NSApp.delegate = delegate;
+        NSString *name = [NSString stringWithUTF8String:cname];
+        CUVShowListener *listener = [[CUVShowListener alloc] init];
+        listener.block = ^{
+            [delegate showForAnother];
+            postNotification(kShownNotification, name);
+        };
+        [listener listenTo:kShowNotification name:name];
         [NSApp run];
     }
 }
