@@ -167,6 +167,13 @@ func buildView(st app.State, env viewEnv) []viewItem {
 	if (failed || partial) && st.Error != "" {
 		add(viewItem{Text: st.Error, Size: 11, Tone: toneTertiary})
 	}
+	// The limits were read, but one of the two ways of reading them failed:
+	// the next change may cost values.
+	if !failed && !partial && st.Warning != "" {
+		add(viewItem{Text: text(st, "warning_title"), Size: 12, Tone: toneOrange, Bold: true})
+		add(viewItem{Text: text(st, "err_format_body"), Size: 12, Tone: toneLabel})
+		add(viewItem{Text: st.Warning, Size: 11, Tone: toneTertiary})
+	}
 	if title, body := outdatedNote(st); title != "" {
 		add(viewItem{Text: title, Size: 12, Tone: toneOrange, Bold: true})
 		add(viewItem{Text: body, Size: 12, Tone: toneLabel})

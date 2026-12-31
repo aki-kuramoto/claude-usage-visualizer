@@ -28,7 +28,7 @@ Call get_usage before deciding to hold back work because of usage. A high percen
 // getUsageDescription describes the get_usage tool and how to read it.
 const getUsageDescription = `Returns the latest plan usage read by claude-usage-visualizer, with figures for deciding how much work the limits allow.
 
-For each limit (label as Claude Code prints it: "Current session" is the five-hour limit, "Current week (all models)" and "Current week (<model>)" the weekly ones):
+For each limit (kind says which it is: "session" is the five-hour limit, "weekly_all" the weekly limit for all models, "weekly_scoped" a weekly limit for one model; label is its name as Claude Code prints it, such as "Current session" or "Current week (<model>)"):
 - used_pct, remaining_pct; resets_at and hours_left (absent while a five-hour period has not begun; it begins with the next use). reset_text instead: the reset time as printed, when it could not be read.
 - elapsed_pct: the share of the period passed by the clock. elapsed_by_usage_days_pct and elapsed_by_days_ahead_pct: the same weighted by the days the user works with Claude (days.setay), counting the days so far, or judged by the days still ahead.
 - pace: used compared with each elapsed measure, as a ratio (used / elapsed; above 1 means ahead of an even pace) and a difference in points (used - elapsed).

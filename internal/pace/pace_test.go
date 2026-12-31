@@ -306,3 +306,24 @@ func TestPartialReading(t *testing.T) {
 		t.Errorf("%+v", rep)
 	}
 }
+
+// What a limit is comes from its kind and group, whatever it is called; a
+// record from before these were kept tells by the label.
+func TestKindAndWindow(t *testing.T) {
+	now := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	reset := now.Add(2 * time.Hour).Format(time.RFC3339)
+	rep := Build([]usage.Record{{At: now.Format(time.RFC3339), OK: true, Norm: &usage.Norm{Limits: []usage.NormLimit{
+		{Label: "Session", Kind: usage.KindSession, Group: usage.GroupSession, UsedPct: 10, ResetsAt: &reset},
+		{Label: "Current week (all models)", UsedPct: 20, ResetsAt: &reset},
+		{Label: "Current week (Fable)", UsedPct: 30, ResetsAt: &reset},
+		{Label: "Something new", UsedPct: 40, ResetsAt: &reset},
+	}}}}, Options{Now: now, Loc: time.UTC})
+	for i, want := range []struct {
+		kind  string
+		hours float64
+	}{{usage.KindSession, 5}, {usage.KindWeeklyAll, 168}, {usage.KindWeeklyScoped, 168}, {"", 0}} {
+		if l := rep.Limits[i]; l.Kind != want.kind || l.WindowHours != want.hours {
+			t.Errorf("%s: kind %q, window %v h", l.Label, l.Kind, l.WindowHours)
+		}
+	}
+}

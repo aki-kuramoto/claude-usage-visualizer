@@ -7,27 +7,16 @@ import (
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/usage"
 )
 
-func TestWindowOf(t *testing.T) {
-	for label, want := range map[string]time.Duration{
-		"Current session":            5 * time.Hour,
-		"Current week (all models)":  7 * 24 * time.Hour,
-		"Current week (Fable)":       7 * 24 * time.Hour,
-		"Current week (Sonnet only)": 7 * 24 * time.Hour,
-		"Claude Code and Cowork":     0,
-	} {
-		if got := windowOf(label); got != want {
-			t.Errorf("windowOf(%q) = %v, want %v", label, got, want)
-		}
-	}
-}
-
 func TestLimitsOfCarriesWindow(t *testing.T) {
 	reset := "2026-10-21T22:00:00Z"
 	got := limitsOf(&usage.Norm{Limits: []usage.NormLimit{
 		{Label: "Current week (all models)", UsedPct: 92, ResetsAt: &reset},
 		{Label: "Something new", UsedPct: 1},
+		// The group tells the period, whatever the label.
+		{Label: "Renamed", Kind: usage.KindSession, Group: usage.GroupSession, UsedPct: 2},
 	}})
-	if len(got) != 2 || got[0].WindowSeconds != 7*24*3600 || got[0].ResetsAt != reset || got[1].WindowSeconds != 0 {
+	if len(got) != 3 || got[0].WindowSeconds != 7*24*3600 || got[0].ResetsAt != reset || got[1].WindowSeconds != 0 ||
+		got[2].WindowSeconds != 5*3600 || got[2].Kind != usage.KindSession || got[2].Group != usage.GroupSession {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -41,24 +30,38 @@ func TestErrorKinds(t *testing.T) {
 	}
 	for _, r := range []usage.Reason{usage.ReasonTimeout, usage.ReasonExited, usage.ReasonUnexpectedFormat,
 		usage.ReasonNoLimits, usage.ReasonNoTimeZone, usage.ReasonUnknownTimeZone, usage.ReasonNotFound,
-		usage.ReasonStartFailed, usage.ReasonResultError, usage.ReasonNotLoggedIn, "something new"} {
+		usage.ReasonStartFailed, usage.ReasonResultError, usage.ReasonNotLoggedIn,
+		usage.ReasonReadersDisagree, usage.ReasonLimitMissing, "something new"} {
 		if k := kindOf(r); !known[k] {
 			t.Errorf("kindOf(%q) = %q, not in ErrorKinds", r, k)
+		}
+	}
+	for _, r := range []usage.Reason{usage.ReasonReadersDisagree, usage.ReasonLimitMissing} {
+		if k := kindOf(r); k != "format" {
+			t.Errorf("kindOf(%q) = %q", r, k)
 		}
 	}
 }
 
 func TestShortLabel(t *testing.T) {
 	s := map[string]string{"compact_session": "5h", "compact_week": "week"}
-	for label, want := range map[string]string{
-		"Current session":            "5h",
-		"Current week (all models)":  "week",
-		"Current week (Fable)":       "Fable",
-		"Current week (Sonnet only)": "Sonnet",
-		"Something new":              "Something new",
+	for _, tt := range []struct {
+		l       Limit
+		want    string
+		primary bool
+	}{
+		{Limit{Label: "Current session", Kind: usage.KindSession}, "5h", true},
+		{Limit{Label: "Current week (all models)", Kind: usage.KindWeeklyAll}, "week", true},
+		{Limit{Label: "Current week (Fable)", Kind: usage.KindWeeklyScoped}, "Fable", false},
+		{Limit{Label: "Current week (Sonnet only)", Kind: usage.KindWeeklyScoped}, "Sonnet", false},
+		// The kind decides, not the label.
+		{Limit{Label: "Session", Kind: usage.KindSession}, "5h", true},
+		{Limit{Label: "This week: Fable", Kind: usage.KindWeeklyScoped}, "This week: Fable", false},
+		{Limit{Label: "Something new"}, "Something new", false},
+		{Limit{Label: "Today", Kind: "daily_all"}, "Today", false},
 	} {
-		if got := shortLabel(label, s); got != want {
-			t.Errorf("shortLabel(%q) = %q, want %q", label, got, want)
+		if got := shortLabel(tt.l, s); got != tt.want || primary(tt.l) != tt.primary {
+			t.Errorf("%+v: %q, primary %v", tt.l, got, primary(tt.l))
 		}
 	}
 }

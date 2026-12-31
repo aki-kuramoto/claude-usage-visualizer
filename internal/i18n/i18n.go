@@ -193,6 +193,7 @@ var table = map[Lang]map[string]string{
 		"reset_load_failed":  "ページを読み込めませんでした。",
 
 		"partial_title":             "使用量の一部を読み取れませんでした",
+		"warning_title":             "使用量は読めましたが、Claude Code の答えの一部を読み取れませんでした",
 		"reset_unreadable":          "リセット {text} (読み取れない形式)",
 		"notify_failing_body":       "使用量を取得できない状態が続いています。",
 		"notify_login_expiry_title": "ログインの期限を確かめられていません",
@@ -336,6 +337,7 @@ var table = map[Lang]map[string]string{
 		"reset_load_failed":  "The page couldn't be loaded.",
 
 		"partial_title":             "Part of the usage couldn't be read",
+		"warning_title":             "The usage was read, but part of Claude Code's answer couldn't be",
 		"reset_unreadable":          "Resets {text} (a form the app can't read)",
 		"notify_failing_body":       "Reading the usage keeps failing.",
 		"notify_login_expiry_title": "Can't check when the login expires",

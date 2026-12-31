@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,11 +17,13 @@ import (
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/oplog"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/paths"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/settings"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/usage"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/warmup"
 )
 
-// fakeClaude answers /usage with fixed text, or exits when the file "fail"
-// exists in its working directory. Given --debug-file, it says in that log
+// fakeClaude answers /usage with fixed text, or with the lines of the file
+// "answer" in its working directory when there is one, or exits when the file
+// "fail" exists there. Given --debug-file, it says in that log
 // that it read the usage from the endpoint, or, while the file "stale"
 // exists, that it replayed an earlier answer.
 const fakeClaude = `#!/bin/sh
@@ -51,6 +54,7 @@ while IFS= read -r line; do
       echo 'x [DEBUG] fetchUtilization: 200 after 1 attempt(s)' >> "$debug"
     fi
   fi
+  if [ -e answer ]; then cat answer; continue; fi
   echo '{"type":"assistant","usage_report":{"rate_limits":{}}}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"local_command":"usage","result":"You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 35% used · resets Oct 15 at 2:20pm (Asia/Tokyo)\n"}'
 done
@@ -165,6 +169,102 @@ func TestFailureKeepsLastValues(t *testing.T) {
 	usageLines := readLogs(t, p.Logs(), "usage")
 	if !strings.Contains(usageLines, `"stage":"wait","reason":"exited"`) {
 		t.Errorf("usage record:\n%s", usageLines)
+	}
+}
+
+// answer makes the fake claude answer /usage with this text and these limits
+// attached as data ("null" for none).
+func answer(t *testing.T, p paths.Paths, text, limits string) {
+	t.Helper()
+	result, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "local_command": "usage", "result": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := `{"type":"assistant","usage_report":{"rate_limits":{"limits":` + limits + `}}}` + "\n" + string(result) + "\n"
+	os.MkdirAll(p.Work(), 0o755)
+	tmp := filepath.Join(p.Work(), "answer.new")
+	if err := os.WriteFile(tmp, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(p.Work(), "answer")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The answer of Claude Code 2.1.358, which the reader of the time took for
+// one limit: read from the limits attached as data, from the text alone, and
+// with the text in a form the reader cannot read.
+func TestReadsBothWays(t *testing.T) {
+	const text = "You are currently using your subscription to power your Claude Code usage\n\n" +
+		"Current session: 2% used · 51m of 5h · resets Dec 31 at 1pm (Asia/Tokyo)\n" +
+		"Current week (all models): 0% used · day 1 of 7 · resets Jan 7, 2027 at 7am (Asia/Tokyo)\n" +
+		"Current week (Fable): 0% used · resets Jan 7, 2027 at 7am (Asia/Tokyo)\n\n" +
+		"What's contributing to your usage?\nLast 24h · 2395 requests · 11 sessions\n  91%  Start fresh when you switch tasks\n"
+	const limits = `[{"kind":"session","group":"session","percent":2,"resets_at":"2026-12-31T04:00:00+00:00","scope":null},` +
+		`{"kind":"weekly_all","group":"weekly","percent":0,"resets_at":"2027-01-06T22:00:00+00:00","scope":null},` +
+		`{"kind":"weekly_scoped","group":"weekly","percent":0,"resets_at":"2027-01-06T22:00:00+00:00","scope":{"model":{"display_name":"Fable"}}}]`
+	c, rec, p, _ := start(t)
+	rec.waitFor(t, func(s State) bool { return s.Status == StatusOK })
+	whole := func(s State) bool {
+		l := s.Limits
+		return len(l) == 3 && l[0].Kind == usage.KindSession && l[0].Primary && l[0].Short == "5h" && l[0].WindowSeconds == 5*3600 &&
+			l[0].UsedPct == 2 && l[0].ResetsAt == "2026-12-31T04:00:00Z" &&
+			l[1].Kind == usage.KindWeeklyAll && l[1].Primary && l[1].WindowSeconds == 7*24*3600 && l[1].ResetsAt == "2027-01-06T22:00:00Z" &&
+			l[2].Label == "Current week (Fable)" && l[2].Short == "Fable" && !l[2].Primary
+	}
+	read := func(what, text, limits string, cond func(State) bool) State {
+		t.Helper()
+		answer(t, p, text, limits)
+		c.FetchNow("manual")
+		return rec.waitFor(t, func(s State) bool { return !s.Fetching && cond(s) })
+	}
+
+	// Both there, and they agree.
+	st := read("both", text, limits, func(s State) bool { return len(s.Limits) == 3 })
+	if st.Status != StatusOK || !whole(st) || st.Warning != "" || st.Error != "" {
+		t.Errorf("both: %+v, warning %q, error %q", st.Limits, st.Warning, st.Error)
+	}
+	// The text alone, as when claude answers with what it remembers.
+	st = read("text", strings.Replace(text, "2% used", "3% used", 1), "null", func(s State) bool { return len(s.Limits) == 3 && s.Limits[0].UsedPct == 3 })
+	st.Limits[0].UsedPct = 2
+	if st.Status != StatusOK || !whole(st) || st.Warning != "" {
+		t.Errorf("text alone: %+v, warning %q", st.Limits, st.Warning)
+	}
+	// A text the reader cannot read: the limits attached as data have it
+	// all, and a warning says so.
+	other := "Usage\n  session  2 percent\n  week  0 percent\n"
+	st = read("report", other, limits, func(s State) bool { return s.Warning != "" })
+	if st.Status != StatusOK || !whole(st) || !strings.Contains(st.Warning, "the values are from the usage report") {
+		t.Errorf("limits as data alone: %+v, warning %q", st.Limits, st.Warning)
+	}
+	// That text alone gives nothing: the reading fails, and the bars keep
+	// the last values.
+	st = read("neither", other, "null", func(s State) bool { return s.Status == StatusFailed })
+	if !whole(st) {
+		t.Errorf("neither: %+v", st.Limits)
+	}
+	// A text of which only one limit is read, the others in a form that does
+	// not even look like a limit: they were read before, so they are missed.
+	st = read("one", "Current session — 2 percent\nCurrent week (Fable): 0% used\n", "null", func(s State) bool { return s.Status == StatusPartial })
+	if len(st.Limits) != 1 || st.ErrorReason != string(usage.ReasonLimitMissing) || st.ErrorKind != "format" ||
+		!strings.Contains(st.Error, `"Current session", "Current week (all models)" was read before`) {
+		t.Errorf("one of three: %+v, error %q", st.Limits, st.Error)
+	}
+	// The two say different things.
+	st = read("differ", strings.Replace(text, "2% used", "40% used", 1), limits, func(s State) bool { return s.ErrorReason == string(usage.ReasonReadersDisagree) })
+	if st.Status != StatusPartial || !whole(st) {
+		t.Errorf("they differ: %s, %+v", st.Status, st.Limits)
+	}
+
+	records := readLogs(t, p.Logs(), "usage")
+	for _, want := range []string{`"from":"report"`, `"from":"text"`, `"extra":["51m of 5h"]`, `"report":[{"kind":"session"`,
+		`"warning":{"stage":"parse","reason":"unexpected_format"`, `"reason":"limit_missing"`, `"reason":"readers_disagree"`} {
+		if !strings.Contains(records, want) {
+			t.Errorf("no %s in the usage records:\n%s", want, records)
+		}
+	}
+	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, `"values_from":"report"`) || !strings.Contains(ops, `"warning":{"stage":"parse"`) {
+		t.Errorf("operation log:\n%s", ops)
 	}
 }
 
@@ -687,7 +787,10 @@ func TestWarmUpHeldBackWhileRunning(t *testing.T) {
 	s.WarmUpTimes = "08:00"
 	c := New(p, oplog.New(p.Logs(), nil, nil), s, nil)
 	now := time.Now()
-	c.state.Limits = []Limit{{Label: "Current session", UsedPct: 10, ResetsAt: FormatTime(now.Add(2 * time.Hour))}}
+	// Told by what the limit is, not by what it is called.
+	resets := FormatTime(now.Add(2 * time.Hour))
+	c.state.Limits = limitsOf(&usage.Norm{Limits: []usage.NormLimit{
+		{Label: "Session", Kind: usage.KindSession, Group: usage.GroupSession, UsedPct: 10, ResetsAt: &resets}}})
 	c.warmUpTick(context.Background(), now)
 	if ops := readLogs(t, p.Logs(), "ops"); !strings.Contains(ops, `"decision":"period_running"`) {
 		t.Errorf("ops:\n%s", ops)

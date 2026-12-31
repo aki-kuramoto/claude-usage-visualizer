@@ -20,6 +20,7 @@ import (
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/i18n"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/jsonlog"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/oplog"
+	"github.com/aki-kuramoto/claude-usage-visualizer/internal/pace"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/paths"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/settings"
 	"github.com/aki-kuramoto/claude-usage-visualizer/internal/theme"
@@ -60,7 +61,11 @@ const (
 
 // Limit is one bar.
 type Limit struct {
-	Label   string `json:"label"`
+	Label string `json:"label"`
+	// Kind and Group say what the limit is (see usage.NormLimit), or are
+	// empty when that is not known.
+	Kind    string `json:"kind"`
+	Group   string `json:"group"`
 	UsedPct int    `json:"used_pct"`
 	// ResetsAt is RFC 3339 in UTC, or empty when there is no reset time.
 	ResetsAt string `json:"resets_at"`
@@ -153,23 +158,26 @@ func next(t time.Time, unit time.Duration, loc *time.Location) time.Time {
 	return t.Add(time.Hour)
 }
 
-// shortLabel shortens a limit's label for the compact view.
-func shortLabel(label string, strings_ map[string]string) string {
-	switch {
-	case label == "Current session":
+// shortLabel is a short name for a limit, for the compact view: by its kind,
+// and for a limit of one model, the model's name out of the label.
+func shortLabel(l Limit, strings_ map[string]string) string {
+	switch l.Kind {
+	case usage.KindSession:
 		return strings_["compact_session"]
-	case label == "Current week (all models)":
+	case usage.KindWeeklyAll:
 		return strings_["compact_week"]
-	case strings.HasPrefix(label, "Current week (") && strings.HasSuffix(label, ")"):
-		name := strings.TrimSuffix(strings.TrimPrefix(label, "Current week ("), ")")
-		return strings.TrimSuffix(name, " only")
+	case usage.KindWeeklyScoped:
+		if open := strings.Index(l.Label, "("); open >= 0 && strings.HasSuffix(l.Label, ")") {
+			return strings.TrimSuffix(l.Label[open+1:len(l.Label)-1], " only")
+		}
 	}
-	return label
+	return l.Label
 }
 
-// windowOf tells the length of a limit's period from its label (see
-// usage.WindowOf).
-func windowOf(label string) time.Duration { return usage.WindowOf(label) }
+// primary tells whether a limit is one of the two the compact view shows.
+func primary(l Limit) bool {
+	return l.Kind == usage.KindSession || l.Kind == usage.KindWeeklyAll
+}
 
 // State is everything the display needs. It is passed to the display as
 // JSON, which keeps the boundary with the GUI code to a single string.
@@ -189,8 +197,11 @@ type State struct {
 	ErrorReason string `json:"error_reason"`
 	// ErrorKind groups the reasons by what the user should know or do; the
 	// display has a heading and an explanation for each (see ErrorKinds).
-	ErrorKind string            `json:"error_kind"`
-	Settings  settings.Settings `json:"settings"`
+	ErrorKind string `json:"error_kind"`
+	// Warning is about something in claude's answer that could not be read
+	// while the limits could (see usage.Record), or empty.
+	Warning  string            `json:"warning"`
+	Settings settings.Settings `json:"settings"`
 	// SettingsPath is where the settings are saved, for the settings window.
 	SettingsPath string `json:"settings_path"`
 	LogsDir      string `json:"logs_dir"`
@@ -255,6 +266,10 @@ type Controller struct {
 	lastAlert  int                    // the latest alert's ID
 	checks     map[string]Check
 	periodEnds time.Time // when the five-hour period ends, by the latest reset time that could be read
+	// limitWatch notices a limit that is not read any more (see gone.go);
+	// limitsSeeded says that it has been given the earlier records.
+	limitWatch   limitWatch
+	limitsSeeded bool
 
 	expiryTriggers chan string
 	lastExpiry     time.Time // when the latest look at the expiry ended
@@ -315,8 +330,8 @@ func (c *Controller) State() State {
 	}
 	st.Limits = append([]Limit(nil), st.Limits...)
 	for i := range st.Limits {
-		st.Limits[i].Short = shortLabel(st.Limits[i].Label, st.Strings)
-		st.Limits[i].Primary = st.Limits[i].Label == "Current session" || st.Limits[i].Label == "Current week (all models)"
+		st.Limits[i].Short = shortLabel(st.Limits[i], st.Strings)
+		st.Limits[i].Primary = primary(st.Limits[i])
 		placeTicks(&st.Limits[i], time.Now(), time.Local)
 	}
 	st.DateLocale = i18n.DateLocale(st.Lang)
@@ -705,7 +720,16 @@ func (c *Controller) fetch(reason string) bool {
 	if uerr != nil {
 		rec = usage.Failed(id, usage.MethodStreamJSONResident, at, *uerr)
 	} else {
-		rec = usage.FromText(id, usage.MethodStreamJSONResident, at, ans.Text)
+		rec = usage.Read(id, usage.MethodStreamJSONResident, at, ans.Text, ans.UsageReport)
+		c.mu.Lock()
+		if !c.limitsSeeded {
+			c.limitsSeeded = true
+			if earlier, err := pace.LoadRecords(c.paths.Logs(), at); err == nil {
+				c.limitWatch.seed(earlier)
+			}
+		}
+		c.limitWatch.check(&rec, at)
+		c.mu.Unlock()
 	}
 	loggedOut := false
 	if rec.Error != nil && rec.Error.Reason == usage.ReasonNoLimits {
@@ -728,6 +752,12 @@ func (c *Controller) fetch(reason string) bool {
 
 	end := map[string]any{
 		"ok": rec.OK, "duration_ms": time.Since(at).Milliseconds(), "error": rec.Error,
+	}
+	if rec.Warning != nil {
+		end["warning"] = rec.Warning
+	}
+	if rec.Norm != nil {
+		end["values_from"] = rec.Norm.From
 	}
 	if ans != nil {
 		end["local_command"] = ans.LocalCommand
@@ -770,6 +800,7 @@ func (c *Controller) fetch(reason string) bool {
 		c.state.Limits = limitsOf(rec.Norm)
 		c.notePeriod(rec.Norm)
 	}
+	c.state.Warning = describe(rec.Warning)
 	if rec.OK {
 		c.state.Error, c.state.ErrorStage, c.state.ErrorReason, c.state.ErrorKind = "", "", "", ""
 		c.watch = readingWatch{}
@@ -898,7 +929,7 @@ func (c *Controller) warmUpTick(ctx context.Context, now time.Time) {
 // an old reading still tells.
 func (c *Controller) periodRunning(now time.Time) (time.Time, bool) {
 	for _, l := range c.State().Limits {
-		if usage.WindowOf(l.Label) != warmup.Period || l.ResetsAt == "" {
+		if time.Duration(l.WindowSeconds)*time.Second != warmup.Period || l.ResetsAt == "" {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339, l.ResetsAt); err == nil && t.After(now) {
@@ -917,7 +948,7 @@ func (c *Controller) periodRunning(now time.Time) (time.Time, bool) {
 // time cannot be read. The caller holds the lock.
 func (c *Controller) notePeriod(n *usage.Norm) {
 	for _, l := range n.Limits {
-		if usage.WindowOf(l.Label) != warmup.Period || l.ResetText != "" {
+		if usage.Window(l) != warmup.Period || l.ResetText != "" {
 			continue
 		}
 		c.periodEnds = time.Time{}
@@ -1037,7 +1068,8 @@ func limitsOf(n *usage.Norm) []Limit {
 		return out
 	}
 	for _, l := range n.Limits {
-		v := Limit{Label: l.Label, UsedPct: l.UsedPct, ResetText: l.ResetText, WindowSeconds: int64(windowOf(l.Label) / time.Second)}
+		v := Limit{Label: l.Label, Kind: l.Kind, Group: l.Group, UsedPct: l.UsedPct, ResetText: l.ResetText,
+			WindowSeconds: int64(usage.Window(l) / time.Second)}
 		if l.ResetsAt != nil {
 			v.ResetsAt = *l.ResetsAt
 		}
@@ -1241,7 +1273,8 @@ func kindOf(r usage.Reason) string {
 		return "exited"
 	case usage.ReasonNoLimits:
 		return "no_limits" // logged in, yet no plan usage
-	case usage.ReasonUnexpectedFormat, usage.ReasonNoTimeZone, usage.ReasonUnknownTimeZone:
+	case usage.ReasonUnexpectedFormat, usage.ReasonNoTimeZone, usage.ReasonUnknownTimeZone,
+		usage.ReasonReadersDisagree, usage.ReasonLimitMissing:
 		return "format" // Claude Code's output may have changed
 	}
 	return "other"

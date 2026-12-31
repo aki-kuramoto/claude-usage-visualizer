@@ -82,7 +82,11 @@ The app keeps one `claude` process running (`claude -p --input-format stream-jso
 - `/usage` is a local command that does not call a model, so reading does not use up your plan.
 - Each reading still takes about three seconds of CPU in `claude`, because `/usage` also analyses your local session history. A shorter interval uses more CPU.
 - Your MCP servers are not started (`--strict-mcp-config`). Your SessionStart hooks run whenever `claude` starts.
-- The answer of `/usage` is not a published interface. A Claude Code update may change it, and the app may then fail to read it until it is updated.
+- The answer of `/usage` is not a published interface, and a Claude Code update may change it. So the app reads it in two ways and compares them:
+  - `claude` attaches the limits to its answer as data (`usage_report`: for each limit what it is, the percentage as a number, the reset time as a time). The app takes the values from there when they are there. Nothing in them depends on wording.
+  - `claude` leaves that data empty whenever it answers with values it remembers (see the next point), which is often. The app then reads the text (`Current session: 35% used · resets ...`). A part of a line it does not know (Claude Code 2.1.358 added `51m of 5h`) is kept in the record and otherwise passed over.
+  - When both are there and say different things, when a line of the text looks like a limit but can't be read, or when a limit that was read before is no longer in the text, the window says so (see "When something can't be read"). A change the app does not understand should show up as a warning, not as a limit that quietly went missing.
+  - What this can't catch: the text and the data changing at once in the same way, and values that are wrong but agree.
 - `claude` remembers the usage it reads, and a long-running one can keep answering with old values: when the usage endpoint turns a reading down for coming too often (HTTP 429), `claude` does not ask it again for five minutes or more, and answers with the last values it has. After a reset of the limits, those can be values from before the reset. So the app keeps `claude`'s debug log (`--debug-file`, in `work/`) and reads in it where each answer came from. When the answer was such a remembered value, the app starts a new `claude` and asks once more (at most once every five minutes, so as not to add to the load when the endpoint really is busy). Usage > Read Now always starts a new `claude` first. Even a new `claude` answers from the values any `claude` read less than a minute ago, which right after a reset are from before it; when Read Now gets such an answer, the app reads again by itself once those values are a minute old, so the window shows the endpoint's values within about a minute. The operation log records where each answer came from (`usage_source`).
 
 ## Files
@@ -129,7 +133,8 @@ Change them in the settings window (Cmd+, on macOS, Ctrl+, on Windows) or in `se
 The window always says when a reading failed. A failure that lasts is also told outside the window: a "!" badge on the Dock icon (on Windows, on the icon in the notification area) and one notification. The badge goes away once it works again.
 
 - **The usage**: when Claude Code's output can't be understood, or `claude` can't be found or started, you are told once the retry a minute later has failed too. Failures that often pass by themselves, such as a timeout, are told about once they have gone on for ten minutes and at least three readings. The time the machine sleeps does not count.
-- **Only a part of the usage**: the window shows what could be read. A reset time in an unknown form is shown as Claude Code printed it, and its bar has no marks for the time.
+- **Only a part of the usage**: the window shows what could be read, and says in orange that a part could not be. A reset time in an unknown form is shown as Claude Code printed it, and its bar has no marks for the time. A limit that was read before and is missing now is named in the small text; after a day it is taken to be gone for good (as after a change of plan), and the warning ends.
+- **The usage was read, but part of the answer could not be**: one of the two ways of reading (see "How the usage is read") failed while the other had everything. The values are complete; the window says so in orange because the next change may cost values. This is not told outside the window.
 - **The login expiry check, and the look for a reset**: the window says in small text that it failed, and when it last worked. You are told outside the window once it has failed for a whole day, counted across restarts of the app.
 
 The app can't tell you that it has stopped itself. The operation log records when an alert starts and ends (`alert`).
@@ -174,20 +179,26 @@ That question is Claude Code's safety check, and your answer is written to Claud
 `logs/usage-YYYY-MM-DD.jsonl` has one JSON object per line, one line per reading:
 
 ```json
-{"v":1,"id":"019a1b2c-...","m":"stream-json-resident","at":"2026-10-22T09:00:19+09:00","ok":true,
+{"v":1,"id":"019a1b2c-...","m":"stream-json-resident","at":"2026-12-31T09:00:19+09:00","ok":true,
  "raw":{"source":"You are currently using your subscription to power your Claude Code usage",
-        "limits":[{"label":"Current session","usage":"19% used","resets_at":"Oct 22 at 10:19am (Asia/Tokyo)"}]},
+        "limits":[{"label":"Current session","usage":"19% used","resets_at":"Dec 31 at 1pm (Asia/Tokyo)","extra":["51m of 5h"]}],
+        "report":[{"kind":"session","group":"session","percent":19,"resets_at":"2026-12-31T04:00:00+00:00","scope":null}]},
  "norm":{"source":"subscription",
-         "limits":[{"label":"Current session","used_pct":19,"resets_at":"2026-10-22T01:19:00Z"}]},
+         "limits":[{"label":"Current session","kind":"session","group":"session","used_pct":19,"resets_at":"2026-12-31T04:00:00Z"}],
+         "from":"report"},
  "error":null}
 ```
 
 (Shown on several lines here; in the file, each record is one line.)
 
 - `v`: the version of this format. `id`: a UUID v7. `m`: how the reading was taken. `at`: when, with the local offset.
-- `raw`: the text of `/usage` as printed. `norm`: the same values in fixed forms (percentages as numbers, reset times in UTC). Keeping both lets a mistake in the conversion be corrected later from the raw text.
-- `ok` is `true` when all of `norm` could be made. Otherwise `error` has `stage`, `reason` and `detail`. When only a part could be converted, `norm` holds that part, and a limit whose reset time could not be read has it as printed in `reset_text`.
-- The limit labels are kept as Claude Code prints them (`Current session`, `Current week (all models)`, ...).
+- `raw`: the answer as it came. `limits` are the limit lines of the text, cut into the label, the usage, the reset time, and any other parts of the line (`extra`). `unread` (left out when empty) are lines that look like limits but could not be read. `report` (left out when `claude` attached none) is the list of limits `claude` attached as data.
+- `norm`: the same values in fixed forms (percentages as numbers, reset times in UTC). `from` says where they were taken from: `report` (the data) or `text`. Keeping `raw` lets a mistake in the conversion be corrected later.
+- `kind` and `group` say what a limit is: `session` (the five-hour limit, group `session`), `weekly_all` (the weekly limit for all models) and `weekly_scoped` (a weekly limit for one model), both of group `weekly`. They are as the data names them, or told from the label when the values are from the text; a kind the app does not know is kept as it came, and a label it does not know has none.
+- `ok` is `true` when all of `norm` could be made and nothing speaks against it. Otherwise `error` has `stage`, `reason` and `detail`. When only a part could be read, `norm` holds that part, and a limit whose reset time could not be read has it as printed in `reset_text`. The reasons `readers_disagree` (the text and the data say different things; `norm` then has the data's values) and `limit_missing` (a limit read before is not in the text) also leave `norm` filled.
+- `warning` (left out when there is none) has the same form as `error`. It is about something that could not be read while the other way of reading had everything, so `ok` stays `true`.
+- The limit labels are kept as Claude Code prints them (`Current session`, `Current week (all models)`, ...). Values taken from the data get the same labels.
+- Records written before this change have no `kind`, `group`, `from`, `extra` or `report`; their values are from the text.
 - To find the latest values, use the last line whose `norm` is not `null` (with `ok` `true`, nothing is missing from it).
 
 ## Keeping the five-hour period started
@@ -349,7 +360,11 @@ go run ./cmd/claude-usage-visualizer -headless
 - `/usage` はモデルを呼ばない手元のコマンドなので、取得でプランの使用量は減りません。
 - ただし 1 回ごとに `claude` が CPU を約 3 秒使います。`/usage` が手元の会話の記録の分析も行うためです。取得間隔を短くすると、そのぶん CPU を使います。
 - ユーザーの MCP サーバーは起動しません (`--strict-mcp-config`)。SessionStart のフックは `claude` を起動するたびに実行されます。
-- `/usage` の答えは公開された形式ではありません。Claude Code の更新で変わると、アプリが対応するまで読めなくなることがあります。
+- `/usage` の答えは公開された形式ではなく、Claude Code の更新で変わることがあります。そこでアプリは、答えを 2 通りに読んで突き合わせます。
+  - `claude` は答えに、枠をデータとしても付けています (`usage_report`: 枠ごとの種類、数値の使用率、時刻としてのリセット時刻)。これがあるときは、値をここから取ります。文の言い回しには左右されません。
+  - `claude` が覚えた値で答えたとき (次の項目) は、このデータが空になります。これはよくあります。そのときは文字 (`Current session: 35% used · resets ...`) を読みます。行の中の知らない部分 (Claude Code 2.1.358 で増えた `51m of 5h` など) は、記録に残して読み飛ばします。
+  - 両方あるのに食い違うとき、文字の中に枠らしいのに読めない行があるとき、前は読めていた枠が文字からなくなったときは、ウィンドウに出します (「読み取れないとき」を見てください)。アプリが知らない変わり方をしたときに、枠が黙って消えるのではなく、警告として見えるようにするためです。
+  - これでも気づけないのは、文字とデータが同時に同じ向きに変わったときと、間違った値どうしが一致しているときです。
 - `claude` は読んだ使用量を覚えておくので、起こしっぱなしの `claude` が古い値を答え続けることがあります。使用量の取得先が「頻度が多すぎる」と断る (HTTP 429) と、`claude` は 5 分以上取得先に聞き直さず、手元にある最後の値で答えます。枠がリセットされた直後なら、リセット前の値になります。そこでアプリは、`claude` のデバッグの記録 (`--debug-file`、`work/` に置きます) を残し、答えごとにその出どころを読み取ります。覚えた値で答えていたら、新しい `claude` を起動してもう一度聞きます (取得先が本当に混んでいるときに負荷を増やさないよう、5 分に 1 回まで)。「使用量」→「今すぐ取得」では、必ず新しい `claude` を起動してから聞きます。ただ、新しい `claude` でも、どれかの `claude` が 1 分以内に取った値があればそれで答えるので、リセットの直後はリセット前の値が返ることがあります。「今すぐ取得」の答えがそうだったときは、その値が 1 分たった頃にアプリが自動でもう一度取得するので、遅くとも 1 分ほどで取得先の値に変わります。答えの出どころは、動作の記録 (`usage_source`) に残ります。
 
 ## ファイルの置き場所
@@ -396,7 +411,8 @@ go run ./cmd/claude-usage-visualizer -headless
 取得に失敗すると、ウィンドウにはいつもそのことが出ます。失敗が続くときは、ウィンドウの外でも知らせます。Dock のアイコン (Windows では通知領域のアイコン) に「!」を付け、通知を 1 回出します。直ると「!」は消えます。
 
 - **使用量**: Claude Code の出力を読めないときや、`claude` が見つからない・起動できないときは、1 分後のやり直しも失敗した時点で知らせます。時間切れのように自然に直ることが多い失敗は、10 分以上、3 回以上続いたときに知らせます。マシンがスリープしていた時間は数えません。
-- **使用量の一部だけ読めないとき**: 読めた分を表示します。知らない形のリセット時刻は、Claude Code が出した文字のまま表示し、そのバーには時間の目盛りを付けません。
+- **使用量の一部だけ読めないとき**: 読めた分を表示し、一部を読み取れなかったことをオレンジ色で出します。知らない形のリセット時刻は、Claude Code が出した文字のまま表示し、そのバーには時間の目盛りを付けません。前は読めていたのに今は見つからない枠は、小さい文字のところに名前が出ます。1 日たつと、本当になくなった枠 (プランの変更など) として扱い、警告をやめます。
+- **使用量は読めたが、答えの一部を読めないとき**: 2 通りの読み方 (「使用量の取り方」を見てください) の片方が失敗し、もう片方で全部読めたときです。値は欠けていません。次に何かが変わると値が欠けるおそれがあるので、ウィンドウにオレンジ色で出します。ウィンドウの外では知らせません。
 - **ログインの期限の確認と、リセットの確認**: 失敗したことと、最後にうまくいった時刻を、ウィンドウに小さく出します。丸 1 日失敗が続くと、ウィンドウの外でも知らせます。アプリを起動し直しても、続きから数えます。
 
 アプリ自体が止まったことは、アプリからは知らせられません。知らせ始めたときと終わったときは、操作ログに残します (`alert`)。
@@ -441,20 +457,26 @@ Claude Code のログインには期限があります。アプリは 1 時間�
 `logs/usage-YYYY-MM-DD.jsonl` は、1 回の取得が 1 行の JSON です。
 
 ```json
-{"v":1,"id":"019a1b2c-...","m":"stream-json-resident","at":"2026-10-22T09:00:19+09:00","ok":true,
+{"v":1,"id":"019a1b2c-...","m":"stream-json-resident","at":"2026-12-31T09:00:19+09:00","ok":true,
  "raw":{"source":"You are currently using your subscription to power your Claude Code usage",
-        "limits":[{"label":"Current session","usage":"19% used","resets_at":"Oct 22 at 10:19am (Asia/Tokyo)"}]},
+        "limits":[{"label":"Current session","usage":"19% used","resets_at":"Dec 31 at 1pm (Asia/Tokyo)","extra":["51m of 5h"]}],
+        "report":[{"kind":"session","group":"session","percent":19,"resets_at":"2026-12-31T04:00:00+00:00","scope":null}]},
  "norm":{"source":"subscription",
-         "limits":[{"label":"Current session","used_pct":19,"resets_at":"2026-10-22T01:19:00Z"}]},
+         "limits":[{"label":"Current session","kind":"session","group":"session","used_pct":19,"resets_at":"2026-12-31T04:00:00Z"}],
+         "from":"report"},
  "error":null}
 ```
 
 (ここでは複数行に分けていますが、ファイルでは 1 件が 1 行です。)
 
 - `v` はこの形式の版、`id` は UUID v7、`m` は取得の方法、`at` は取得した時刻 (ローカルのオフセット付き) です。
-- `raw` は `/usage` の文字列そのまま、`norm` は同じ値を決まった形にしたもの (使用率は数、リセット時刻は UTC) です。両方を残すので、変換に間違いがあっても、あとで元の文字列から直せます。
-- `norm` を全部作れたときは `ok` が `true` です。そうでないときは、`error` に `stage`、`reason`、`detail` が入ります。一部だけ変換できたときは、`norm` にその分が入り、リセット時刻を読めなかった枠には、元の文字列が `reset_text` に入ります。
-- 枠の名前は、Claude Code が出したとおり (`Current session`、`Current week (all models)` など) で持ちます。
+- `raw` は、返ってきた答えそのままです。`limits` は文字の中の枠の行で、名前、使用率、リセット時刻、行のそのほかの部分 (`extra`) に分けてあります。`unread` (空なら省きます) は、枠らしいのに読めなかった行です。`report` (`claude` が付けなかったときは省きます) は、`claude` がデータとして付けた枠の一覧です。
+- `norm` は、同じ値を決まった形にしたもの (使用率は数、リセット時刻は UTC) です。`from` は値をどこから取ったかで、`report` (データ) か `text` (文字) です。`raw` を残すので、変換に間違いがあっても、あとで直せます。
+- `kind` と `group` は、その枠が何かを表します。`session` (5 時間枠、`group` は `session`)、`weekly_all` (全モデルの週の枠)、`weekly_scoped` (モデルごとの週の枠) で、週の枠の `group` は `weekly` です。データにある呼び方のままで、値を文字から取ったときは名前から決めます。アプリが知らない種類はそのまま残し、知らない名前には付きません。
+- `norm` を全部作れて、食い違いもないときは `ok` が `true` です。そうでないときは、`error` に `stage`、`reason`、`detail` が入ります。一部だけ読めたときは、`norm` にその分が入り、リセット時刻を読めなかった枠には、元の文字列が `reset_text` に入ります。`reason` が `readers_disagree` (文字とデータが食い違う。`norm` にはデータの値が入ります) と `limit_missing` (前は読めていた枠が文字にない) のときも、`norm` は入っています。
+- `warning` (ないときは省きます) は `error` と同じ形です。片方の読み方では読めなかったが、もう片方で全部読めたことを表すので、`ok` は `true` のままです。
+- 枠の名前は、Claude Code が出したとおり (`Current session`、`Current week (all models)` など) で持ちます。データから取った値にも同じ名前を付けます。
+- この変更より前に書かれた記録には、`kind`、`group`、`from`、`extra`、`report` がありません。値は文字から取ったものです。
 - 最新の値は、`norm` が `null` でない最後の行から取ってください (`ok` が `true` なら、欠けている値はありません)。
 
 ## 5 時間枠を始めておく

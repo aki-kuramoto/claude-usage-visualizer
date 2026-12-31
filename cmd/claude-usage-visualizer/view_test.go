@@ -205,6 +205,34 @@ func TestOutdatedNote(t *testing.T) {
 	}
 }
 
+// A warning of the reading is in the window while the limits were read, with
+// what it is about; a partial or failed reading says its own.
+func TestReadingWarning(t *testing.T) {
+	const detail = "parse / unexpected_format: the values are from the usage report; in the text: ..."
+	for _, lang := range []i18n.Lang{i18n.English, i18n.Japanese} {
+		st := state(lang)
+		st.Warning = detail
+		title := i18n.Strings(lang)["warning_title"]
+		for status, want := range map[app.Status]bool{app.StatusOK: true, app.StatusPartial: false, app.StatusFailed: false} {
+			st.Status = status
+			var gotTitle, gotDetail bool
+			for _, it := range buildView(st, viewEnv{Now: time.Now()}) {
+				gotTitle = gotTitle || it.Text == title
+				gotDetail = gotDetail || it.Text == detail
+			}
+			if gotTitle != want || gotDetail != want {
+				t.Errorf("%s, %s: title %v, detail %v", lang, status, gotTitle, gotDetail)
+			}
+		}
+		st.Status, st.Warning = app.StatusOK, ""
+		for _, it := range buildView(st, viewEnv{Now: time.Now()}) {
+			if it.Text == title {
+				t.Errorf("%s: shown without a warning", lang)
+			}
+		}
+	}
+}
+
 func TestCheckNotes(t *testing.T) {
 	st := state(i18n.English)
 	at := time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC)

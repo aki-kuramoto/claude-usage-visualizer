@@ -47,9 +47,9 @@ func TestFromTextSample(t *testing.T) {
 		`{"label":"Current week (all models)","usage":"8% used","resets_at":"Oct 22 at 7am (Asia/Tokyo)"},` +
 		`{"label":"Current week (Fable)","usage":"0% used","resets_at":"Oct 22 at 7am (Asia/Tokyo)"}]},` +
 		`"norm":{"source":"subscription","limits":[` +
-		`{"label":"Current session","used_pct":35,"resets_at":"2026-10-15T05:20:00Z"},` +
-		`{"label":"Current week (all models)","used_pct":8,"resets_at":"2026-10-21T22:00:00Z"},` +
-		`{"label":"Current week (Fable)","used_pct":0,"resets_at":"2026-10-21T22:00:00Z"}]},` +
+		`{"label":"Current session","kind":"session","group":"session","used_pct":35,"resets_at":"2026-10-15T05:20:00Z"},` +
+		`{"label":"Current week (all models)","kind":"weekly_all","group":"weekly","used_pct":8,"resets_at":"2026-10-21T22:00:00Z"},` +
+		`{"label":"Current week (Fable)","kind":"weekly_scoped","group":"weekly","used_pct":0,"resets_at":"2026-10-21T22:00:00Z"}],"from":"text"},` +
 		`"error":null}`
 	if string(got) != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)

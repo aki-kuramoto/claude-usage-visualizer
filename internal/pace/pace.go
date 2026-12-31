@@ -54,7 +54,11 @@ type Report struct {
 
 // Limit is one limit, as of the reading.
 type Limit struct {
-	Label        string `json:"label"`
+	Label string `json:"label"`
+	// Kind is what the limit is: "session" (the five-hour limit),
+	// "weekly_all" (the weekly limit for all models) or "weekly_scoped" (a
+	// weekly limit for one model). It is absent when not known.
+	Kind         string `json:"kind,omitempty"`
 	UsedPct      int    `json:"used_pct"`
 	RemainingPct int    `json:"remaining_pct"`
 	// ResetsAt is when the limit resets (local offset); HoursLeft is the
@@ -213,6 +217,15 @@ type value struct {
 	resets time.Time // zero when there is no reset time
 }
 
+// kindOf is the limit's kind, told from the label for a record from before
+// the kind was kept.
+func kindOf(nl usage.NormLimit) string {
+	if nl.Kind != "" {
+		return nl.Kind
+	}
+	return usage.KindOf(nl.Label)
+}
+
 func readingOf(r *usage.Record) reading {
 	at, _ := time.Parse(time.RFC3339, r.At)
 	rd := reading{at: at, limits: map[string]value{}}
@@ -301,9 +314,9 @@ func lastDrop(history []reading, label string, now reading) (from int, dropped b
 
 func build(nl usage.NormLimit, now reading, history []reading, o Options) Limit {
 	cur := now.limits[nl.Label]
-	window := usage.WindowOf(nl.Label)
+	window := usage.Window(nl)
 	l := Limit{
-		Label: nl.Label, UsedPct: nl.UsedPct, RemainingPct: max(0, 100-nl.UsedPct),
+		Label: nl.Label, Kind: kindOf(nl), UsedPct: nl.UsedPct, RemainingPct: max(0, 100-nl.UsedPct),
 		WindowHours: window.Hours(), ResetText: nl.ResetText,
 	}
 	if r1, ok := recentRate(history, nl.Label, now, time.Hour); ok {

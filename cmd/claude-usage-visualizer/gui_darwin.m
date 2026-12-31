@@ -1279,6 +1279,12 @@ static CUVAppDelegate *delegate;
     if ((failed || partial) && [s[@"error"] length] > 0) {
         [self addFullWidth:makeLabel(s[@"error"], 11, [NSColor tertiaryLabelColor], NO) spacingAfter:-1];
     }
+    // The limits were read, but one of the two ways of reading them failed.
+    if (!failed && !partial && [s[@"warning"] length] > 0) {
+        [self addFullWidth:makeLabel([self T:@"warning_title"], 12, [NSColor systemOrangeColor], YES) spacingAfter:-1];
+        [self addFullWidth:makeLabel([self T:@"err_format_body"], 12, [NSColor labelColor], NO) spacingAfter:-1];
+        [self addFullWidth:makeLabel(s[@"warning"], 11, [NSColor tertiaryLabelColor], NO) spacingAfter:-1];
+    }
     char *outdatedTitle = goOutdatedTitle();
     char *outdatedBody = goOutdatedBody();
     if (outdatedTitle[0] != '\0') {
